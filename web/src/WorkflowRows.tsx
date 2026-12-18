@@ -1,10 +1,12 @@
-import { ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Power, Repeat2, Trash2 } from 'lucide-react'
+import { FarmRecords, useFoundEvents } from './FarmRecords'
+import { ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Power, Repeat2, Swords, Trash2 } from 'lucide-react'
 import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
+import { routesFor } from './routes'
 import { copy, insert, type Row } from './workflowPlan'
 
-export const icons = { patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, mill: Factory, hatch: Egg, shutdown: Power }
+export const icons = { patrol: Compass, farm: Swords, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, mill: Factory, hatch: Egg, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
@@ -12,6 +14,8 @@ type Props = {
 function Settings({ r, patch }: { r: Row; patch: (edit: Partial<Row>) => void }) {
   const { patrol, go, home, configure } = useWorkspace()
   const loop = r.kind === 'loop'
+  // Special kibo found on farm lines. An open record holds its line until it is settled here.
+  const records = useFoundEvents()
   function number(field: 'repeats' | 'seconds' | 'gap' | 'rounds' | 'quantity', min: number, max: number, key = 'wf.' + field) {
     return <label>{t(key)}<input type="number" min={min} max={max} defaultValue={r[field] || min}
       onBlur={e => {
@@ -40,6 +44,20 @@ function Settings({ r, patch }: { r: Row; patch: (edit: Partial<Row>) => void })
       {r.route && check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}
       {!r.route && <small className="wf-hint">{t('wf.patrolHint')}</small>}
     </>}
+    {r.kind === 'farm' && <>
+      <select aria-label={t('wf.map')} value={r.map || ''} onChange={e => patch({ map: e.target.value })}>
+        <option value="">{t('wf.anyFarmMap')}</option>
+        {home?.atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
+      </select>
+      {/* The farm task has a loop of its own, so it alone is asked where its loop comes from. */}
+      <select aria-label={t('wf.loopSource')} value={r.loopSource ?? 'task'} onChange={e => patch({ loopSource: e.target.value as 'task' | 'workflow' })}>
+        <option value="task">{t('wf.loopOwn')}</option>
+        <option value="workflow">{t('wf.loopWorkflow')}</option>
+      </select>
+      <button onClick={() => go('farm')}>{t('wf.configureFarm')}</button>
+      <FarmRecords records={records} lineName={(id: string) => routesFor(home?.routes, 'farm').find(s => s.id === id)?.name} limit={4} />
+      <small className="wf-hint">{(r.loopSource ?? 'task') === 'task' ? t('wf.loopOwnHint') : t('wf.loopWorkflowHint')}</small>
+    </>}
     {r.kind === 'hatch' && check('rescan', 'home.rescanOnce')}
     {r.kind === 'mill' && <>
       <div className="wf-recipes">{[0, 1, 2, 3, 4, 5, 6].map(n => {
@@ -59,7 +77,7 @@ function Settings({ r, patch }: { r: Row; patch: (edit: Partial<Row>) => void })
 }
 export function WorkflowRows(props: Props) {
   const { list, set, open, toggle, locked, current, pick, out } = props
-  const { home, patrol } = useWorkspace()
+  const { home, patrol, farm } = useWorkspace()
   const count = list.filter(s => s.kind !== 'shutdown').length
   function move(from: number, to: number) {
     const next = list.slice()
@@ -68,6 +86,7 @@ export function WorkflowRows(props: Props) {
   }
   function summary(r: Row) {
     const route = patrol.routes.find(s => s.id === r.route)
+    const farmLines = farm.checked.filter(s => !r.map || r.map === s.mapId).length
     const routes = patrol.checked.filter(s => !r.map || r.map === s.mapId)
     const maps = [...new Set(routes.map(s => mapName(s.mapId)))].join('、') || mapName(r.map || home?.atlas.id)
     const detail = r.kind === 'loop' ? t('wf.children', { n: r.body.filter(s => s.enabled).length, total: r.body.length, rounds: r.repeats })
@@ -75,9 +94,11 @@ export function WorkflowRows(props: Props) {
       : r.kind === 'patrol' ? [r.route ? route?.name || t('queue.missing') : t('wf.fromMap'), r.route ? mapName(route?.mapId) : maps,
         !r.route && t('wf.routes', { n: routes.length }), t('task.roundCount', { n: r.rounds || (r.route ? 1 : patrol.rounds) }),
         r.confirm && t('wf.confirmPatrol')].filter(Boolean).join(' · ')
+      : r.kind === 'farm' ? [r.map ? mapName(r.map) : t('wf.anyFarmMap'), t('wf.farmLines', { n: farmLines }),
+        t((r.loopSource ?? 'task') === 'task' ? 'wf.loopOwnShort' : 'wf.loopWorkflowShort')].join(' · ')
       : r.kind === 'mill' ? r.recipes.map(n => t('recipe.' + n)).join('、') + ' × ' + (r.quantity || t('home.max'))
       : r.kind === 'hatch' && r.rescan ? t('home.rescanOnce') : ''
-    return [detail, r.kind !== 'patrol' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
+    return [detail, r.kind !== 'patrol' && r.kind !== 'farm' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
       r.gap > 0 && t('wf.interval', { n: r.gap }), r.skip && t('wf.skip')].filter(Boolean).join(' · ')
   }
   return <div data-sort-list="" className="wf-list">{list.map((r, i) => {

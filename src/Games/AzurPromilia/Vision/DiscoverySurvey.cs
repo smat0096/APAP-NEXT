@@ -1,4 +1,6 @@
 using Apap.Core;
+using Apap.Games.AzurPromilia.Base;
+using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
@@ -310,6 +312,12 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
 {
     private readonly DiscoverySurvey _survey = new(atlas, miniMetersPerPixel, reviewSpecial: true);
     private DiscoveryVision? _vision;
+    // The farm engine's judgement of the icon has priority: three hits in four scans record a special
+    // at once. The survey below it keeps producing the refined fix, the review and the archive.
+    private readonly SpecialIcon _icon = new();
+    private SpecialKibo? _special;
+    private readonly ConfirmTracker _confirm = new(4, 3);
+    private long _judgeAfter;
     private long _frame = -1;
     private long _next;
     private bool _disabled;
@@ -334,6 +342,8 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
             run.Live.Confidence < .43 || !atlas.Contains(position))
         {
             _survey.CancelReview();
+            // Hits from before the interruption must not count towards a later confirmation.
+            _confirm.Push(false);
             return false;
         }
         if (frame.Sequence == _frame || frame.CapturedMs < _next) return _survey.Reviewing;
@@ -349,6 +359,7 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
                 FinishDay();
             }
             _vision ??= DiscoveryVision.Open(modelRoot);
+            _special ??= new(_icon);
             if (_vision == null)
             {
                 _disabled = true;
@@ -356,7 +367,9 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
                 return false;
             }
             LastHits = _vision.Observe(frame, region);
-            var fixes = _survey.Add(frame.CapturedMs, position, LastHits, _vision.Fingerprint);
+            var judged = Judge(frame, position, run, frame.CapturedMs, now);
+            var fixes = _survey.Add(frame.CapturedMs, position, judged is { } sample ? [.. LastHits, sample] : LastHits,
+                _vision.Fingerprint);
             if (_survey.Review != ReviewEvent.None)
                 run.Log.Add(_survey.Review switch {
                     ReviewEvent.Started => "discovery.review", ReviewEvent.Passed => "discovery.verified",
@@ -374,6 +387,45 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
             _next = frame.CapturedMs + 1800;
             return false;
         }
+    }
+
+    /// <summary>
+    /// The farm engine's judgement runs on the same 1920 x 1080 copy it uses. A confirmed hit is
+    /// recorded at once. A minimap hit also enters the survey as a candidate, so the review, the
+    /// refined fix and the archive still follow. Twelve seconds pass before another confirmation.
+    /// </summary>
+    private IconHit? Judge(Frame frame, WorldPoint position, RunContext run, long capturedMs, DateTimeOffset now)
+    {
+        var hit = SpecialHit.Miss;
+        var content = frame.Content;
+        // The detector's coordinates are fixed 1080p values, so they only hold for a 16:9 picture.
+        if (capturedMs >= _judgeAfter && Math.Abs((double)content.Width / content.Height - 16d / 9) < .02 && _special is { } special)
+        {
+            using var pixels = frame.View();
+            using var area = pixels.Crop(content);
+            using var bgr = new Mat();
+            using var full = new Mat();
+            Cv2.CvtColor(area, bgr, ColorConversionCodes.BGRA2BGR);
+            Cv2.Resize(bgr, full, new Size(1920, 1080), 0, 0, InterpolationFlags.Linear);
+            hit = special.Detect(full);
+        }
+        if (!hit.Detected)
+        {
+            _confirm.Push(false);
+            return null;
+        }
+        if (!_confirm.Push(true)) return null;
+        _confirm.Reset();
+        _judgeAfter = capturedMs + 12000;
+        // The minimap crop is 188 px wide; survey offsets use the 184 px reference.
+        const double scale = 184d / 188;
+        bool minimap = hit.Channel.EndsWith("minimap", StringComparison.Ordinal);
+        var at = minimap ? new WorldPoint(position.X + hit.OffsetX * scale * miniMetersPerPixel,
+            position.Y + hit.OffsetY * scale * miniMetersPerPixel) : position;
+        run.Journal.RecordDiscovery(KiboResources.Origin(run.Id), DiscoveryVision.Special, at, atlas.Id,
+            $"discovery.near|{(minimap ? 1 : 0)}|{(minimap ? 0 : 1)}", 200, null, now);
+        run.Log.Add("discovery.judged", hit.Channel);
+        return minimap ? new(DiscoveryVision.Special, hit.OffsetX * scale, hit.OffsetY * scale, 1, false) : null;
     }
 
     private void FinishDay()
@@ -396,5 +448,6 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
     {
         FinishDay();
         _review.GetAwaiter().GetResult();
+        _icon.Dispose();
     }
 }

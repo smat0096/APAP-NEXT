@@ -39,9 +39,10 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
     }
 
     // Revisit the same range of prepared jobs on each pass, without expanding large loops.
-    public IEnumerable<(int Index, FlowStep Step, int Round, int Repeat, int Gap)> Passes()
+    // Ends marks the last pass of every round, the last round included.
+    public IEnumerable<(int Index, FlowStep Step, int Round, int Repeat, int Gap, int Group, bool Ends)> Passes()
     {
-        int index = 0;
+        int index = 0, groupIndex = 0;
         foreach (var group in Groups)
         {
             int first = index;
@@ -52,12 +53,14 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
                 {
                     for (int repeat = 1; repeat <= step.Repeats; repeat++)
                     {
-                        bool end = ReferenceEquals(step, group.Steps[^1]) && repeat == step.Repeats && round < group.Rounds;
-                        yield return (index, step, round, repeat, step.Gap + (end ? group.Gap : 0));
+                        bool last = ReferenceEquals(step, group.Steps[^1]) && repeat == step.Repeats;
+                        bool end = last && round < group.Rounds;
+                        yield return (index, step, round, repeat, step.Gap + (end ? group.Gap : 0), groupIndex, last);
                     }
                     index += step.Count;
                 }
             }
+            groupIndex++;
         }
     }
 }
@@ -65,6 +68,9 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
 public sealed partial class Engine
 {
     private FlowProgress? _flow;
+    // When the last task that had goals came to an end, and whether the round of the loop group had one.
+    private long? _workedUntil;
+    private bool _roundWork;
 
     private async Task ExecuteWorkflow(Workflow workflow, Job[] jobs, Func<Job, IActivity> create, Action? shutdown,
         FlowProgress progress, CancellationToken token)
@@ -78,11 +84,17 @@ public sealed partial class Engine
             }
         }
 
-        async Task Wait(string phase, int seconds)
+        Task Wait(string phase, int seconds) => seconds <= 0 ? Task.CompletedTask : WaitUntil(phase, Environment.TickCount64 + seconds * 1000L);
+
+        async Task WaitUntil(string phase, long deadlineMs)
         {
-            if (seconds <= 0) return;
-            _log.Add(phase, seconds.ToString());
-            long remaining = seconds * 1000L;
+            if (deadlineMs <= Environment.TickCount64)
+            {
+                Publish(progress with { Phase = "", Left = 0 });
+                return;
+            }
+            _log.Add(phase, ((deadlineMs - Environment.TickCount64 + 999) / 1000).ToString());
+            long remaining = deadlineMs - Environment.TickCount64;
             while (remaining > 0)
             {
                 while (Paused(token)) await Task.Delay(100, token);
@@ -98,8 +110,11 @@ public sealed partial class Engine
 
         var now = DateTime.Now;
         await Wait("wf.timer", (int)Math.Ceiling((workflow.NextStart(now) - now).TotalSeconds));
+        bool idle = false;
+        (_roundWork, _workedUntil) = (false, null);
         foreach (var pass in workflow.Passes())
         {
+            long? beforeWork = _workedUntil;
             var step = pass.Step;
             lock (_gate)
             {
@@ -123,11 +138,25 @@ public sealed partial class Engine
                 Publish(progress with { Skipped = progress.Skipped + 1 });
                 _log.Add("wf.skipped");
             }
+            if (_workedUntil != beforeWork)
+            {
+                _roundWork = true;
+            }
             Publish(progress with { Done = progress.Done + 1 });
-            if (progress.Done < progress.Total) await Wait("wf.gap", pass.Gap);
+            if (progress.Done >= progress.Total) continue;
+            // A round in which no task had anything to do is the end of the loop. The shutdown step is not reached.
+            if (pass.Ends && !_roundWork)
+            {
+                idle = true;
+                break;
+            }
+            // The interval of a loop counts from the end of its round. A sub-task that loops on its own
+            // keeps its own loop inside the task; see RoundInterval.
+            await Wait("wf.gap", pass.Gap);
+            if (pass.Ends) _roundWork = false;
         }
 
-        if (workflow.Shutdown > 0)
+        if (!idle && workflow.Shutdown > 0)
         {
             if (progress.Skipped > 0 || shutdown == null) throw new DataError("wf.cancelledPower");
             await Wait("task.shutdown", workflow.Shutdown);
@@ -139,13 +168,13 @@ public sealed partial class Engine
                 token.ThrowIfCancellationRequested();
                 if (_state == RunState.Running)
                 {
-                    if (workflow.Shutdown > 0)
+                    if (!idle && workflow.Shutdown > 0)
                     {
                         shutdown!();
                         Publish(progress with { Done = progress.Total });
                     }
                     _state = RunState.Done;
-                    _log.Add(progress.Skipped > 0 ? "task.partial" : "task.done");
+                    _log.Add(idle ? "wf.idle" : progress.Skipped > 0 ? "task.partial" : "task.done");
                     return;
                 }
             }

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   Activity, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Ellipsis, House, ListOrdered, LocateFixed, MapPin,
-  Monitor, Moon, PanelLeftClose, PanelLeftOpen, Play, Settings2, Square, Sun, Waypoints,
+  Monitor, Moon, PanelLeftClose, PanelLeftOpen, Play, Settings2, Square, Sun, Swords, Waypoints,
 } from 'lucide-react'
 import { desktop, receive, request, useActive, useRunningMap, useSnapshot } from './bridge'
 import { mapName, t } from './text'
@@ -11,6 +11,7 @@ import Dashboard from './Dashboard'
 
 const MapWorkspace = lazy(() => import('./map/MapWorkspace'))
 const Workflow = lazy(() => import('./Workflow'))
+const Farm = lazy(() => import('./Farm'))
 const History = lazy(() => import('./History'))
 const DiscoveryMap = lazy(() => import('./map/DiscoveryMap'))
 const Preferences = lazy(() => import('./Preferences'))
@@ -49,6 +50,7 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.jobs')}</span>
         {item('map', 'patrol', Compass)}
+        {item('farm', 'farm', Swords)}
         {item('workflow', 'workflow', ListOrdered)}
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.results')}</span>
@@ -165,6 +167,7 @@ function Shell() {
           {!isMap && <ViewBoundary key={page}><Suspense fallback={<Loading />}>
             {page === 'home' && <Dashboard />}
             {page === 'history' && (historyTab === 'discoveries' ? <DiscoveryMap /> : <History />)}
+            {page === 'farm' && <Farm />}
             {page === 'workflow' && <Workflow />}
             {page === 'workshop' && <Workshop />}
             {page === 'settings' && <Preferences />}

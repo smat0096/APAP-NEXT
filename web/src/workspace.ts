@@ -6,15 +6,17 @@ import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
 import { initialPlans, savePlans } from './workflowMemory'
 import { appendJobs, type Library } from './workflowPlan'
+import { routesFor } from './routes'
+import { useFarm } from './useFarm'
 
-export type Page = 'home' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
+export type Page = 'home' | 'map' | 'editor' | 'farm' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
 export type Preferences = 'device' | 'keys' | 'map' | 'general'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: HistoryRow; track: TrackPage[] }
 type DiscoveryTarget = { mapId?: string; mark?: Discovery }
 
 function preferred(routes: Home['routes'], mapId: string, ...ids: (string | undefined)[]) {
-  const local = routes.filter(row => row.mapId === mapId)
+  const local = routesFor(routes, 'patrol', mapId)
   return ids.find(id => local.some(row => row.id === id)) ?? local[0]?.id ?? ''
 }
 
@@ -40,6 +42,7 @@ export function useWorkspaceState() {
   const [markRevision, refreshMarks] = useState(0)
   const previous = useRef(new Map<string, string>())
   const patrol = usePatrol(home)
+  const farm = useFarm(home)
   const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'history'), markRevision,
     page === 'history' && historyTab === 'discoveries' && allDates)
 
@@ -158,7 +161,8 @@ export function useWorkspaceState() {
     try {
       receive(await request('start', { jobs, workflow }))
       setHighlight(undefined)
-      if (!workflow) go('map')
+      // A patrol run is followed on its map. A farm run stays on the farm page.
+      if (!workflow && !jobs.every(job => job.plugin === 'farm')) go('map')
     } finally {
       setStarting(false)
     }
@@ -174,7 +178,7 @@ export function useWorkspaceState() {
     return removed
   }
   return {
-    page, go, tab, setTab, configure, historyTab, setHistory, home, patrol, today, failure, retry: () => retry(n => n + 1),
+    page, go, tab, setTab, configure, historyTab, setHistory, home, patrol, farm, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,
     selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, workflowLibrary, storePlans, enqueue, start, starting, markRevision, deleteMark,

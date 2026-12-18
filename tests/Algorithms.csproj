@@ -14,5 +14,10 @@
     <Compile Include="../src/Games/AzurPromilia/Routes.cs" Link="Routes.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PatrolRotation.cs" Link="PatrolRotation.cs"/>
     <Compile Include="../src/Games/AzurPromilia/VerticalMotion.cs" Link="VerticalMotion.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Farm/FarmMath.cs" Link="FarmMath.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Base/Stuck.cs" Link="Base/Stuck.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Base/Recovery.cs" Link="Base/Recovery.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Base/Confirm.cs" Link="Base/Confirm.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Base/YawCalibration.cs" Link="Base/YawCalibration.cs"/>
   </ItemGroup>
 </Project>

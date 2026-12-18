@@ -1,7 +1,10 @@
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Base;
+using Apap.Games.AzurPromilia.Farm;
 using Apap.Plugins.Patrol;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
+using Apap.Plugins.ShinyFarm;
 using Apap.Windows;
 
 namespace Apap.Desktop;
@@ -20,7 +23,10 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly Diagnostics _diagnostics;
     private readonly AtlasTiles _tiles = new();
     private readonly RunJournal _journal;
+    private readonly FarmShots _shots;
     private readonly GameDevice _device;
+    // Combat points cleared lately, for the cooldown rings on the map.
+    private readonly List<(WorldPoint At, long Time)> _cleared = [];
     private readonly Engine _engine;
     private readonly SemaphoreSlim _changes = new(1, 1);
     private readonly Lock _control = new();
@@ -28,6 +34,10 @@ internal sealed partial class Workbench : IAsyncDisposable
     private volatile Settings _settings;
     private volatile GameLibrary _library;
     private int _intent;
+    private readonly string _yawFile;
+    private double? _learnedYaw;
+    private double _savedYaw = double.NaN;
+    private long _savedYawAt;
     private bool _deviceBound;
     private bool _closed;
 
@@ -100,9 +110,23 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _log.Add("storage.settings");
             }
         }
+        // The sensitivity an earlier run learned is where the next one starts, as long as the setting is the same.
+        _yawFile = Path.Combine(root, "learned-yaw.json");
+        try
+        {
+            if (File.Exists(_yawFile))
+                YawCalibration.Remember(_settings.TurnPixelsPerDegree,
+                    JsonFile.Read<YawCalibration.Memory>(_yawFile).For(_settings.TurnPixelsPerDegree));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or DataError)
+        {
+            _log.Add("yaw.memory");
+        }
+        YawCalibration.Learned += pixels => _learnedYaw = pixels;
         _library = new GameLibrary(_root, _content, Build, _settings.GameLocale, _log, ValidateJob);
         _diagnostics = new(root, _log);
         _journal = new(Path.Combine(_root, "records"), _log);
+        _shots = new(root);
         _device = new GameDevice(Emergency);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
         _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
@@ -180,8 +204,16 @@ internal sealed partial class Workbench : IAsyncDisposable
         bool include = withPreview && settings.ShowPreview;
         var device = _device.Status;
         string? preview = withPreview ? _diagnostics.Preview(frame, state.RunId, include, device.Fps) : null;
+        var cleared = new[] { new { X = 0.0, Y = 0.0, AgeMs = 0L } };
+        lock (_control)
+        {
+            long now = Environment.TickCount64;
+            _cleared.RemoveAll(spot => now - spot.Time > 7_200_000);
+            cleared = _cleared.Select(spot => new { spot.At.X, spot.At.Y, AgeMs = now - spot.Time }).ToArray();
+        }
         return new
         {
+            Cleared = cleared,
             Nests = _homeSchedule.Index.Nests ?? [],
             state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
             RouteName = state.Plugin is "rewards" or "mill" or "hatch" ? _text(state.RouteName) : state.RouteName,
@@ -216,8 +248,24 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         lock (_control) UnbindIdle();
         SaveHomeIndex();
+        SaveLearnedYaw();
         _diagnostics.TraceIfEnabled(_settings.Developer);
         _tiles.TrimIdle();
+    }
+
+    // The estimate moves with every turn a task makes. Ten seconds between writes is enough for the next launch.
+    private void SaveLearnedYaw(bool force = false)
+    {
+        if (_learnedYaw is not { } pixels || pixels == _savedYaw || !force && Environment.TickCount64 - _savedYawAt < 10_000) return;
+        try
+        {
+            JsonFile.Save(_yawFile, new YawCalibration.Memory(YawCalibration.Clamp(_settings.TurnPixelsPerDegree), pixels, DateTimeOffset.Now));
+            (_savedYaw, _savedYawAt) = (pixels, Environment.TickCount64);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError)
+        {
+            _log.Add("storage.writeFailed");
+        }
     }
 
     private void SaveHomeIndex()
@@ -230,8 +278,9 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     private static void ValidateJob(Job job)
     {
-        if (job == null || job.Rounds is < 1 or > 999) throw new DataError("error.job");
+        if (job == null || job.Rounds is < 1 or > 999 || job.IntervalSec is < 0 or > 86400) throw new DataError("error.job");
         bool valid = job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
+            job.Plugin == FarmBatch.Spec.Id ? FarmBatch.Accepts(job) :
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
             job.Plugin is "mill" or "hatch" ? HomeTask.Accepts(job) : throw new DataError("error.plugin");
         if (!valid) throw new DataError("error.job");
@@ -244,40 +293,56 @@ internal sealed partial class Workbench : IAsyncDisposable
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
         var byMap = new Dictionary<string, GameAssets>();
-        var blocked = new Dictionary<string, DataError>();
+        var blocked = new Dictionary<Job, DataError>();
         if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
         workflow?.Validate(jobs.Length);
         foreach (var job in jobs)
         {
             ValidateJob(job);
             if (workflow != null && job.Loop) throw new DataError("error.job");
-            if (job.Plugin != Patrol.Spec.Id) continue;
+            // Patrol and farm jobs follow a stored route; the other plugins only need the default atlas.
+            if (job.Plugin != Patrol.Spec.Id && job.Plugin != FarmBatch.Spec.Id) continue;
+            // A patrol job names one line. A farm job names the lines of its batch, and they stay on one map.
+            string[] named = job.Plugin == FarmBatch.Spec.Id ? job.Lines ?? [] : [job.RouteId];
             try
             {
-                var stored = _library.Get(job.RouteId);
-                if (!byMap.TryGetValue(stored.MapId, out var atlas))
-                    byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
-                if (atlas.MapPath == null) throw new DataError("atlas.required");
-                var route = stored.Checked(atlas.Atlas);
-                if (route.PreviewOnly) throw new DataError("route.previewOnly");
-                routes[route.Id] = route;
+                string? map = null;
+                foreach (string id in named)
+                {
+                    var stored = _library.Get(id);
+                    if (!byMap.TryGetValue(stored.MapId, out var atlas))
+                        byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
+                    if (atlas.MapPath == null) throw new DataError("atlas.required");
+                    var route = stored.Checked(atlas.Atlas);
+                    if (route.PreviewOnly) throw new DataError("route.previewOnly");
+                    // The single gate that binds a task to a line: each task runs lines of its own purpose only.
+                    if (!RoutePurpose.Accepts(route, job.Plugin)) throw new DataError("route.purpose");
+                    if (map != null && map != route.MapId) throw new DataError("error.job");
+                    map = route.MapId;
+                    routes[route.Id] = route;
+                }
             }
-            catch (DataError error) { blocked[job.RouteId] = error; }
+            catch (DataError error) { blocked[job] = error; }
         }
-        if (workflow == null && jobs.All(j => j.Plugin == Patrol.Spec.Id && blocked.ContainsKey(j.RouteId))) throw blocked.Values.First();
+        // A plain queue in which nothing can start reports its first reason instead of starting.
+        if (workflow == null && jobs.Length > 0 && jobs.All(job => blocked.ContainsKey(job))) throw blocked.Values.First();
         IActivity Create(Job job)
         {
-            bool patrol = job.Plugin == Patrol.Spec.Id;
-            if (patrol && blocked.TryGetValue(job.RouteId, out var error)) throw error;
-            var target = patrol ? byMap[routes[job.RouteId].MapId] : assets;
-            var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
-                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol);
+            bool farm = job.Plugin == FarmBatch.Spec.Id, routed = farm || job.Plugin == Patrol.Spec.Id;
+            if (routed && blocked.TryGetValue(job, out var error)) throw error;
+            string[] named = job.Plugin == FarmBatch.Spec.Id ? job.Lines ?? [] : [job.RouteId];
+            var target = routed ? byMap[routes[named[0]].MapId] : assets;
+            // Every farm line gets a session of its own; a patrol task has the one session of its round.
+            GameSession Session() => new(settings, target, GameDevice.ReadTextAsync,
+                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), routed, farm);
+            if (farm) return new FarmBatch([.. named.Select(id => routes[id])], Session, _journal, _shots, SpotCleared);
+            var session = Session();
             try
             {
-                return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
-                                  levelFlight: routes[job.RouteId].Flight)
-                              : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
-                              : new HomeTask(session, job, _homeSchedule);
+                return routed ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
+                                levelFlight: routes[job.RouteId].Flight)
+                    : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
+                    : new HomeTask(session, job, _homeSchedule);
             }
             catch { session.Dispose(); throw; }
         }
@@ -296,6 +361,18 @@ internal sealed partial class Workbench : IAsyncDisposable
             _engine.Start(jobs, Create, workflow, GameDevice.RequestShutdown);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
+    }
+
+    /// <summary>The full path of a picture kept when a special kibo was found, or null when there is none.</summary>
+    public string? FoundImage(string name) => _shots.PathOf(name);
+
+    private void SpotCleared(WorldPoint at)
+    {
+        lock (_control)
+        {
+            _cleared.Add((at, Environment.TickCount64));
+            if (_cleared.Count > 64) _cleared.RemoveAt(0);
+        }
     }
 
     private static Settings ReadSettings(Settings candidate)
@@ -339,6 +416,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             _tiles.Dispose();
             _device.Dispose();
+            _shots.Dispose();
+            SaveLearnedYaw(force: true);
             SaveHomeIndex();
             await _journal.DisposeAsync().ConfigureAwait(false);
             _log.Dispose();

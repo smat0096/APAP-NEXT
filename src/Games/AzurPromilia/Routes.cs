@@ -15,10 +15,16 @@ public enum Travel { Ground, Air }
 public enum AltitudeMode { Stop, Smooth }
 public enum RouteSource { Local, Builtin, Workshop }
 
+/// <summary>
+/// Height is an estimate of the floor for layered ground routes. Altitude is different: the world
+/// height a point was recorded at, kept only for tasks that climb and descend by the difference
+/// between points. The editor does not estimate it and the patrol ignores it.
+/// </summary>
 public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKind.Stop,
     double Radius = 3, int Layer = 0, Travel Travel = Travel.Ground, string Interaction = "",
     WorldPoint? Teleport = null, double? Height = null, double AltitudeSeconds = 0,
-    AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null, string? BossLocale = null)
+    AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null, string? BossLocale = null,
+    double? Altitude = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public WorldPoint Position => new(X, Y);
@@ -27,7 +33,7 @@ public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKi
 public sealed record Route(
     string Id, string Name, string MapId, string MapVersion, int Revision, Waypoint[] Points,
     WorldPoint[][]? Fences = null, WorldPoint[][]? Roads = null, bool Loop = false, string? BaseHash = null,
-    bool Flight = false, bool PreviewOnly = false)
+    bool Flight = false, bool PreviewOnly = false, string Purpose = RoutePurpose.Patrol)
 {
     // Existing imported boss names predate language tags and were calibrated on the Simplified Chinese client.
     [System.Text.Json.Serialization.JsonIgnore]
@@ -62,6 +68,8 @@ public sealed record Route(
     public Route Checked(AtlasInfo atlas, bool editing = false)
     {
         if (MapId != atlas.Id || MapVersion != atlas.Version) throw new DataError("route.version");
+        // A line of an unknown purpose, or a farm line that is not flown, is run by no task.
+        if (!RoutePurpose.Known(Purpose) || Purpose == RoutePurpose.Farm && !Flight) throw new DataError("route.purpose");
         if (Points == null || (!editing && Points.Length == 0) || Points.Length > 4096)
             throw new DataError("route.pointCount");
         if (!editing && (string.IsNullOrWhiteSpace(Name) || Name.Length > 100))
@@ -75,6 +83,8 @@ public sealed record Route(
                 throw new DataError("route.bounds");
             if (!double.IsFinite(point.AltitudeSeconds) || Math.Abs(point.AltitudeSeconds) > 30 ||
                 (point.AltitudeSeconds != 0 && !Flight)) throw new DataError("route.flight");
+            if (point.Altitude is { } altitude && (!double.IsFinite(altitude) || altitude < -2000 || altitude > 5000))
+                throw new DataError("route.altitude");
             if (!editing && Flight && (Loop || !LevelFlightLeg(i > 0 ? points[i-1] : null, point, Points[0].Layer)))
                 throw new DataError("route.flight");
             points[i] = point with
@@ -102,7 +112,27 @@ public sealed record Route(
     }
 }
 
+/// <summary>
+/// What a stored line is for. Lines of different purposes are kept apart everywhere: each page lists
+/// its own, and a task runs lines of its own purpose only. <see cref="Accepts"/> is the single gate.
+/// </summary>
+public static class RoutePurpose
+{
+    public const string Patrol = "patrol", Farm = "farm";
+
+    public static bool Known(string? purpose) => purpose is Patrol or Farm;
+
+    /// <summary>Whether the task named by its plugin identifier may run this line.</summary>
+    public static bool Accepts(Route route, string plugin) => plugin switch
+    {
+        Patrol => route.Purpose == Patrol,
+        Farm => route.Purpose == Farm,
+        _ => false,
+    };
+}
+
 public sealed record RouteSummary(string Id, string Name, int Revision, RouteSource Source,
-    int PointCount, string MapVersion, string MapId, bool Flight, bool PreviewOnly, bool ManualStart);
+    int PointCount, string MapVersion, string MapId, bool Flight, bool PreviewOnly, bool ManualStart,
+    string Purpose = RoutePurpose.Patrol);
 public sealed record Leg(int From, int To, WorldPoint[] Path, bool Gap, int Layer, Travel Travel);
 public sealed record RoutePlan(Leg[] Legs, double Distance);

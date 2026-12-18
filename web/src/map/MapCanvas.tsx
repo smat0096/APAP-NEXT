@@ -14,7 +14,7 @@ import { DiscoveryDetail, SiteDetail } from './KiboDetail'
 import { pointLabel, t } from '../text'
 import { Dialog, Field, IconButton, notify, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
-import { boundsOf, colors, defaults, Drawing, fitAtlas, fitPoints, latLng, LiveDrawing, type Layers as LayerState } from './Drawing'
+import { boundsOf, colors, CooldownRings, defaults, Drawing, fitAtlas, fitPoints, latLng, LiveDrawing, type Layers as LayerState } from './Drawing'
 import { EditHint, EditTools } from './EditorPanel'
 import type { Editor } from './useEditor'
 import type { Preview } from './usePlan'
@@ -51,7 +51,7 @@ function LayerMenu({ layers, set, editing, catalog, choose }: {
     {!editing && <KiboLayers data={catalog} locate={choose}/>}
     <h3>{t('map.layers')}</h3>
     {(Object.keys(layers) as (keyof LayerState)[]).filter(key =>
-      !editing || !['history', 'features', 'points', 'otherRoutes', 'special', 'egg', 'manual'].includes(key)).map(key =>
+      !editing || !['history', 'features', 'points', 'otherRoutes', 'special', 'egg', 'farm', 'manual'].includes(key)).map(key =>
         <label key={key} className="check">
           <input type="checkbox" checked={layers[key]} onChange={e => set({ ...layers, [key]: e.target.checked })} />
           <span className="fill">{t('layer.' + key)}</span>
@@ -80,7 +80,7 @@ function HighlightInfo() {
   return <div className="highlight-info float">
     <div className="fill">
       <h3>{t('history.track')}</h3>
-      <p className="line copy">{highlight.row.plugin !== 'patrol' ? t(highlight.row.routeName, undefined, 'task.rewards')
+      <p className="line copy">{highlight.row.plugin !== 'patrol' && highlight.row.plugin !== 'farm' ? t(highlight.row.routeName, undefined, 'task.rewards')
           : highlight.row.routeName || t('task.' + highlight.row.plugin)}</p>
       <div className="history-pages">
         <small>{t('history.samples', { n: highlight.track.reduce((n, part) => n + part.points.length, 0) })}</small>
@@ -218,6 +218,7 @@ export function MapCanvas({ atlas, visible, ed, route, preview, panelOpen = true
         {!ed && !marking && discovery && <LocationIndicator map={map} target={observation} item={discovery}/>}
         {!ed && <PatrolDrawing map={map} atlas={atlas} layers={layers} route={route} selected={discovery?.id} choose={view}/>}
         {taskActive && liveVisible && <LiveDrawing map={map} layers={layers} follow={follow} />}
+        {taskActive && liveVisible && <CooldownRings map={map} layers={layers} />}
       </>}
       <div className="atlas-controls">
         <div className="atlas-anchor">

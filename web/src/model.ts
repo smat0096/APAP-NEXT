@@ -10,6 +10,7 @@ export type Waypoint = Point & {
   bossName?: string | null
   bossLocale?: string | null
   height?: number | null
+  altitude?: number | null
   altitudeSeconds?: number
   altitudeMode?: 'stop' | 'smooth'
 }
@@ -33,6 +34,7 @@ export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revi
   flight: boolean
   previewOnly: boolean
   manualStart: boolean
+  purpose: 'patrol' | 'farm'
 }
 export type Atlas = {
   id: string
@@ -78,7 +80,7 @@ export type Settings = {
   partyKeys: string
 }
 export type Job = {
-  plugin: 'patrol' | 'rewards' | 'mill' | 'hatch'
+  plugin: 'patrol' | 'farm' | 'rewards' | 'mill' | 'hatch'
   recipe?: number
   recipes?: number[]
   preferHighQuality?: boolean
@@ -86,14 +88,29 @@ export type Job = {
   rescan?: boolean
   intervalSec?: number
   quantity?: number
+  /** The lines of a task that runs several, as a farm batch does. */
+  lines?: string[]
   routeId: string
   rounds: number
   resume: boolean
   category: 'daily' | 'mail'
 }
 export type Plugin = { id: string; nameKey: string; version: string }
+/// Something recorded on a line: a special kibo found on it, or a spot on it that was cleared.
+export type LineEvent = {
+  id: number
+  time: string
+  scope: string
+  line: string
+  kind: string
+  note: string
+  position?: Point | null
+  image: string
+  state: '' | 'caught' | 'false'
+}
 export type Snapshot = {
   workflow?: import('./workflowPlan').FlowProgress | null
+  cleared?: (Point & { ageMs: number })[]
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
   mapId?: string
   runId: number
@@ -236,6 +253,9 @@ export interface Commands {
   track: [{ id: number; before?: number }, TrackPage]
   mark: [{ position: Point; detail: string; mapId: string }, Discovery]
   deleteMark: [{ id: number }, boolean]
+  lineEvents: [{ scope: string; kind?: string }, LineEvent[]]
+  resolveLine: [{ id: number; state: 'caught' | 'false' }, boolean]
+  forgetLine: [{ id: number }, boolean]
   workshop: [{ refresh: boolean }, Work[]]
   playlist: [ById, Job[]]
   install: [ById, Work[]]

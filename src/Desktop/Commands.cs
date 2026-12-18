@@ -2,6 +2,7 @@ using Apap.Games.AzurPromilia;
 using Apap.Plugins.Patrol;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
+using Apap.Plugins.ShinyFarm;
 using Apap.Windows;
 
 namespace Apap.Desktop;
@@ -28,6 +29,8 @@ internal sealed partial class Workbench
                 if (file != null) _chosenExe = file;
                 return file;
             case "cycles": return _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)));
+            case "lineEvents": return _journal.LineEvents(ReadString(body, "scope"),
+                body.TryGetProperty("kind", out var kind) ? kind.GetString() : null);
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
             case "history":
                 return _journal.History(body.GetProperty("page").GetInt32(), body.GetProperty("size").GetInt32());
@@ -85,7 +88,7 @@ internal sealed partial class Workbench
                     return new
                     {
                         Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
-                        Plugins = new[] { Patrol.Spec, Rewards.Spec, HomeTask.Mill, HomeTask.Hatch }, Snapshot = Snapshot(false),
+                        Plugins = new[] { Patrol.Spec, Rewards.Spec, HomeTask.Mill, HomeTask.Hatch, FarmBatch.Spec }, Snapshot = Snapshot(false),
                         Version = VersionText, DataRoot = _root,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };
@@ -139,6 +142,10 @@ internal sealed partial class Workbench
                         note[..Math.Min(note.Length, 512)]);
                 case "deleteMark":
                     return _journal.DeleteMark(body.GetProperty("id").GetInt64());
+                case "resolveLine":
+                    return _journal.ResolveLine(body.GetProperty("id").GetInt64(), ReadString(body, "state"));
+                case "forgetLine":
+                    return _journal.Forgetline(body.GetProperty("id").GetInt64());
                 case "diagnostics":
                     if (file != null)
                     {

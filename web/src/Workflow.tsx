@@ -14,7 +14,7 @@ import './workflow.css'
 
 const fresh = (): Plan => ({ id: crypto.randomUUID(), name: t('wf.mine'), rows: [] })
 export default function Workflow() {
-  const { home, patrol, start, starting, workflowLibrary, storePlans } = useWorkspace()
+  const { home, patrol, farm, start, starting, workflowLibrary, storePlans } = useWorkspace()
   const data = useSnapshot()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -107,13 +107,14 @@ export default function Workflow() {
       notify(t('wf.exportSimple'))
       return
     }
-    try { setExport(compile(plan, patrol.jobs(), '', patrol.routes).jobs) }
+    try { setExport(compile(plan, patrol.jobs(), '', patrol.routes, { lines: farm.checked, loop: farm.loop }).jobs) }
     catch (error) { report(error) }
   }
   const routes = patrol.routes.filter(r => exporting?.some(job => job.routeId === r.id))
   async function execute() {
     try {
-      const { jobs, workflow } = compile(plan, patrol.jobs(), timer ? clock : '', patrol.routes)
+      const { jobs, workflow } = compile(plan, patrol.jobs(), timer ? clock : '', patrol.routes,
+        { lines: farm.checked, loop: farm.loop })
       pick(undefined)
       await start(jobs, workflow)
     } catch (error) { report(error) }

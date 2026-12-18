@@ -57,6 +57,11 @@ public sealed partial class RunJournal : IAsyncDisposable
             CREATE INDEX IF NOT EXISTS proof_track ON discovery_proof(track);
             CREATE TABLE IF NOT EXISTS cycles (
                 name TEXT NOT NULL, day TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(name,day));
+            CREATE TABLE IF NOT EXISTS line_events (
+                id INTEGER PRIMARY KEY, time INTEGER NOT NULL, scope TEXT NOT NULL, line TEXT NOT NULL,
+                kind TEXT NOT NULL, note TEXT NOT NULL, x REAL, y REAL, image TEXT NOT NULL, state TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS line_events_scope ON line_events(scope,kind,state,time);
+            DROP TABLE IF EXISTS held_lines;
             UPDATE runs SET status='task.interrupted' WHERE status='task.running';
             """);
         // Existing installations keep their runs and samples. New rows carry stable route and map identities.

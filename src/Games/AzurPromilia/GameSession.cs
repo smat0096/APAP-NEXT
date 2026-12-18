@@ -11,7 +11,7 @@ public sealed class GameSession : IDisposable
     private readonly MenuReturn _menu = new();
     private readonly Func<DeviceStatus> _device;
     private readonly Action<string> _startClient;
-    private readonly Func<Scene, InputAction?>? _combat;
+    private readonly bool _fight;
     private long _afterFrame = -1;
     private long _waitUntil;
     private long _missingSince;
@@ -35,17 +35,20 @@ public sealed class GameSession : IDisposable
     public MapFix? CurrentMap { get; private set; }
     public int Discontinuity { get; private set; }
     internal bool Foreground => _device().Foreground;
+    /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
+    internal bool Fights => _fight;
     public bool IsCurrent(Frame frame) => _device().CaptureId == frame.CaptureId;
 
+    /// <param name="fight">The owner clears battles itself and must keep observing and controlling during them.</param>
     public GameSession(Settings settings, GameAssets assets, ReadText text,
         Func<DeviceStatus> device, Action<string> startClient, bool needMap,
-        Func<Scene, InputAction?>? combat = null)
+        bool fight = false)
     {
         Settings = settings;
         TargetMap = assets.Atlas.Id;
         _device = device;
         _startClient = startClient;
-        _combat = combat;
+        _fight = fight;
         Navigation = new(assets.Pages, settings);
         _vision = new GameVision(assets.VisualRoot, settings.GameLocale, text, assets.ModelRoot, assets.Pages, settings.OcrEngine);
         if (needMap && assets.MapPath != null)
@@ -186,11 +189,11 @@ public sealed class GameSession : IDisposable
             }
             return null;
         }
-        if (scene.InCombat)
+        // Without a fighting owner a battle is an interruption: drop the controls and wait for it to end.
+        if (scene.InCombat && !_fight)
         {
             Interrupt(run, "session.battle");
             _recovering = true;
-            if (_combat?.Invoke(scene) is { } action) Act(run, scene, action, 100);
             return null;
         }
         var menu = Locator == null ? MenuReturn.Action.Continue : _menu.Check(scene, run.NowMs);

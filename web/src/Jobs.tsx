@@ -41,7 +41,7 @@ export function StateTag({ snapshot }: { snapshot?: Snapshot }) {
 
 export function Progress({ data, preview = false }: { data: Snapshot; preview?: boolean }) {
   const current = Math.min(data.goalIndex, data.goalCount)
-  const route = preview && data.plugin === 'patrol' ? data.routeId : undefined
+  const route = preview && (data.plugin === 'patrol' || data.plugin === 'farm') ? data.routeId : undefined
   return <div className="run-progress" data-preview-route={route} tabIndex={route ? 0 : undefined}>
     <div className="caption">
       <b className="line">{data.routeName || t('task.' + data.plugin)}</b>

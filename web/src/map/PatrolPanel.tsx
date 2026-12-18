@@ -9,6 +9,7 @@ import { Frame, ImportRoute, Progress, StateTag } from '../Jobs'
 import { mapName, t } from '../text'
 import { Blank, Field, IconButton, Numeric, Switch, report, useAction, validNumber } from '../ui'
 import { useWorkspace } from '../workspace'
+import { routesFor } from '../routes'
 import { PlanInfo } from './EditorPanel'
 import type { Preview } from './usePlan'
 import { DragHandle } from '../DragHandle'
@@ -135,7 +136,7 @@ export function PatrolPanel({ atlas, preview, routeId }: { atlas?: Atlas; previe
   const liveRoute = useRunningRoute()
   const { busy, run } = useAction()
   const map = atlas?.id
-  const local = useMemo(() => patrol.routes.filter(row => row.mapId === map), [patrol.routes, map])
+  const local = useMemo(() => routesFor(patrol.routes, 'patrol', map), [patrol.routes, map])
   const groups = useMemo(() => {
     const grouped = new Map<string, Summary[]>()
     for (const row of local) {

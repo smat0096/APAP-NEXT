@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { CheckCheck, ChevronDown, ChevronsDown, GitBranch, GripHorizontal, Mic, Plus, Route, Search, Sprout, Swords, Egg } from 'lucide-react'
+import { CheckCheck, ChevronDown, ChevronsDown, GitBranch, GripHorizontal, Mic, Plus, Route, Search, Sprout, Egg } from 'lucide-react'
 import { t } from './text'
 import { icons } from './WorkflowRows'
 import type { Kind, Row } from './workflowPlan'
 
-const upcoming = { farm: Swords, egg: Egg, check: CheckCheck, record: Mic, follow: Route, gather: Sprout,
+const upcoming = { egg: Egg, check: CheckCheck, record: Mic, follow: Route, gather: Sprout,
   condition: GitBranch, breakLoop: GitBranch, nextLoop: GitBranch }
 type Item = Kind | keyof typeof upcoming
 const groups: { key: string; items: Item[] }[] = [

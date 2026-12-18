@@ -240,7 +240,7 @@ public sealed class Positioning(GameSession game)
         token.ThrowIfCancellationRequested();
         if (!game.IsCurrent(frame)) return LocationState.Observing;
         var check = _continuity.Check(scene, frame.CapturedMs, frame.CaptureId, game.Discontinuity,
-            fix, game.Settings.MoveMetersPerSecond, tolerateMissing);
+            fix, game.Settings.MoveMetersPerSecond, tolerateMissing, game.Fights);
         if (check == PositionCheck.Accept)
         {
             _lastAcceptedId = scene.FrameId;

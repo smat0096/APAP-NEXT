@@ -117,9 +117,9 @@ public sealed class GroundPlanner
         }
     }
 
-    // A temporary obstacle is local to the current target. It never changes stored geometry.
+    // Obstacles come from the caller and never change stored geometry.
     public WorldPoint[] Find(WorldPoint start, WorldPoint goal, CancellationToken token = default,
-        WorldPoint? obstruction = null)
+        IReadOnlyList<WorldPoint>? obstructions = null)
     {
         token.ThrowIfCancellationRequested();
         if (!_atlas.Contains(start) || !_atlas.Contains(goal)) return [];
@@ -128,7 +128,9 @@ public sealed class GroundPlanner
 
         bool Traversable(WorldPoint p, WorldPoint q)
         {
-            if (obstruction is { } o && Geometry.Distance(o, p, q) < 1.4) return false;
+            if (obstructions != null)
+                foreach (var o in obstructions)
+                    if (Geometry.Distance(o, p, q) < 1.4) return false;
             return _walls?.Touches(p, q) != true;
         }
 

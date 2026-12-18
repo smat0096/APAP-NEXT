@@ -44,8 +44,10 @@ internal sealed class PositionContinuity
         _recovering = !Landing;
     }
 
+    /// <summary>A fighting owner steers by position while enemies are engaged, so a battle on screen
+    /// only invalidates the fix for everyone else.</summary>
     public PositionCheck Check(Scene scene, long capturedMs, long source, int epoch,
-        MiniFix? fix, double metersPerSecond, bool tolerateMissing)
+        MiniFix? fix, double metersPerSecond, bool tolerateMissing, bool duringBattle)
     {
         if (_source != source || _epoch != epoch)
         {
@@ -63,7 +65,7 @@ internal sealed class PositionContinuity
 
         var heading = scene.HeadingDeg ?? double.NaN;
         double dt = Math.Clamp((capturedMs - _acceptedAt) / 1000d, 0, 3);
-        if (scene is not { Page: "ap.world", Overlay: null, InCombat: false } ||
+        if (scene is not { Page: "ap.world", Overlay: null } || scene.InCombat && !duringBattle ||
             fix is not { Ambiguous: false, Score: >= .40 and <= 1.001, Position: { } point } ||
             !double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
             (_landing is { } expected && (!double.IsFinite(heading) || expected.DistanceTo(point) > 24)) ||

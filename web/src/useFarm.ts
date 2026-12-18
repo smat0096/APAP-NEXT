@@ -1,0 +1,31 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { Home, Job, Summary } from './model'
+import { farmJobs, farmLoopKey, farmRoutesKey, readChecked, readFarmLoop, type FarmLoop, type LoopSource } from './workflowPlan'
+import { routesFor } from './routes'
+
+// The farm page's own state. Checked lines and the loop live in the browser beside the patrol page's,
+// under keys of their own, so neither page changes the other.
+export function useFarm(home?: Home) {
+  const [ids, setIds] = useState(() => readChecked(localStorage.getItem(farmRoutesKey)))
+  const [loop, setLoop] = useState<FarmLoop>(() => readFarmLoop(localStorage.getItem(farmLoopKey)))
+  useEffect(() => {
+    try { localStorage.setItem(farmRoutesKey, JSON.stringify(ids)) } catch { /* Keep the in-memory choice. */ }
+  }, [ids])
+  useEffect(() => {
+    try { localStorage.setItem(farmLoopKey, JSON.stringify(loop)) } catch { /* Keep the in-memory choice. */ }
+  }, [loop])
+  const routes = useMemo(() => routesFor(home?.routes, 'farm'), [home?.routes])
+  const byId = useMemo(() => new Map(routes.map(item => [item.id, item])), [routes])
+  // A checked line that is missing for now stays checked in memory and comes back when it returns.
+  const checked = useMemo(() => ids.map(id => byId.get(id)).filter((item): item is Summary => !!item), [ids, byId])
+  return {
+    routes,
+    checked,
+    toggle(id: string) { setIds(list => list.includes(id) ? list.filter(v => v !== id) : [...list, id]) },
+    loop,
+    setLoop,
+    jobs(mapId?: string, source: LoopSource = 'task'): Job[] { return farmJobs(checked, loop, mapId, source) },
+  }
+}
+
+export type Farm = ReturnType<typeof useFarm>

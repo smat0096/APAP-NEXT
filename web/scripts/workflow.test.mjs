@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendJobs, compile, copy, insert, readWorkflow, row, valid, workflowFile } from '../src/workflowPlan.ts'
+import { appendJobs, compile, copy, defaultFarmLoop, fromJob, insert, readWorkflow, row, valid, workflowFile } from '../src/workflowPlan.ts'
+import { availableJobs, parseQueue } from '../src/queueMemory.ts'
 
 const plan = (...rows) => ({ name: 'test', id: 'plan', rows })
 const check = (...rows) => valid({ plans: [plan(...rows)], selected: 'plan' })
@@ -54,6 +55,43 @@ test('home tasks preserve recipe order and hatch scan', () => {
   assert.deepEqual(jobs[0].recipes, [5, 1])
   assert.equal(jobs[0].preferHighQuality, true)
   assert.equal(jobs[1].rescan, true)
+})
+
+test('a farm task names the lines of its batch and survives the saved queue', () => {
+  assert.throws(() => compile(plan(row('farm')), [], ''), /wf.noFarmLines/)
+  const farm = { lines: [{ id: 'line-2', name: 'L2', mapId: 'sprout-valley', mapVersion: '1', revision: 'r', source: 'local',
+    pointCount: 3, flight: true, previewOnly: false, manualStart: false, purpose: 'farm' }], loop: defaultFarmLoop }
+  const jobs = compile(plan(row('farm')), [], '', [], farm).jobs
+  assert.deepEqual(jobs, [{ plugin: 'farm', routeId: '', lines: ['line-2'], rounds: 1, resume: false, category: 'daily' }])
+  assert.equal(fromJob(jobs[0]).kind, 'farm')
+  assert.equal(fromJob(jobs[0]).loopSource, 'task')
+  assert.deepEqual(parseQueue(JSON.stringify(jobs)).jobs, jobs)
+  assert.deepEqual(availableJobs(jobs, [{ id: 'line-2', previewOnly: true }]), [])
+  assert.deepEqual(availableJobs(jobs, [{ id: 'line-2', previewOnly: false }]), jobs)
+})
+
+test('a loop counts its interval from the end of its round; a task that loops on its own keeps that inside the task', () => {
+  const group = compile(plan({ ...row('loop'), gap: 600, body: [row('daily')] }), [], '').workflow.groups[0]
+  assert.equal(group.gap, 600)
+  assert.equal('fromFirst' in group, false)
+  // A farm row inside a loop brings its own loop along. The loop around it keeps the rule of every loop.
+  const farm = { lines: [
+    { id: 'line-1', name: 'L1', mapId: 'sprout-valley', mapVersion: '1', revision: 'r', source: 'local', pointCount: 3,
+      flight: true, previewOnly: false, manualStart: false, purpose: 'farm' },
+    { id: 'line-2', name: 'L2', mapId: 'sprout-valley', mapVersion: '1', revision: 'r', source: 'local', pointCount: 3,
+      flight: true, previewOnly: false, manualStart: false, purpose: 'farm' }], loop: { rounds: 3, multi: true, cooldownMin: 10 } }
+  const own = compile(plan({ ...row('loop'), gap: 600, body: [row('farm')] }), [], '', [], farm)
+  assert.deepEqual(own.jobs.map(job => [job.lines, job.rounds, job.intervalSec]), [[['line-1', 'line-2'], 3, 600]])
+  assert.deepEqual(own.workflow.groups[0], { rounds: 2, gap: 600, steps: [{ id: own.workflow.groups[0].steps[0].id, count: 1, repeats: 1, gap: 0, skip: false, confirm: false, seconds: 0 }] })
+  const theirs = compile(plan({ ...row('loop'), body: [{ ...row('farm'), loopSource: 'workflow' }] }), [], '', [], farm)
+  assert.deepEqual(theirs.jobs.map(job => [job.lines, job.rounds, job.intervalSec]), [[['line-1', 'line-2'], 1, undefined]])
+})
+
+test('a plan saved with the removed cooldown field still loads and the field is dropped', () => {
+  const saved = { ...row('loop'), cooldown: 600, body: [row('daily')] }
+  assert.ok(check(saved))
+  const group = compile(plan(saved), [], '').workflow.groups[0]
+  assert.equal('cooldown' in group, false)
 })
 
 test('import preserves job options and inserts before shutdown only in the selected plan', () => {

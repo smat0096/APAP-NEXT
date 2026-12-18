@@ -2,7 +2,7 @@ namespace Apap.Core;
 
 public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
     int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
-    bool Rescan = false);
+    bool Rescan = false, string[]? Lines = null);
 public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields);
 public enum RunState { Idle, Running, Paused, Stopped, Done, Failed }
 public enum StepResult { Continue, Done, Partial, Unavailable }
@@ -57,6 +57,10 @@ public sealed class RunContext
     internal long FrameSequence { get; set; }
     // Record a specific failure, independent of transient UI statuses or the next route's logs.
     public string FailureReason { get; private set; } = "";
+    // When the first part of the round came to an end. A task that loops on its own counts the interval
+    // before its next round from here when it reports one, and from the end of the round otherwise.
+    internal long? FirstEndedMs { get; private set; }
+    public void PartEnded() => FirstEndedMs ??= NowMs;
     public void Fail(string key, string detail = "")
     {
         FailureReason = key;
@@ -146,7 +150,8 @@ public sealed partial class Engine : IAsyncDisposable
 
     public bool UsesRoute(string id)
     {
-        lock (_gate) return !string.IsNullOrEmpty(id) && Active && _jobs.Skip(_flow == null ? _index : 0).Any(j => j.RouteId == id);
+        lock (_gate) return !string.IsNullOrEmpty(id) && Active &&
+            _jobs.Skip(_flow == null ? _index : 0).Any(j => j.RouteId == id || j.Lines is { } lines && lines.Contains(id));
     }
 
     public RunView View()
@@ -355,6 +360,8 @@ public sealed partial class Engine : IAsyncDisposable
                 {
                     _journal.Finish(run.Id, result, run.Live.GoalIndex, run.NowMs - start,
                         result is "task.unavailable" or "task.failed" or "task.partial" ? run.FailureReason : "");
+                    // A task without goals did nothing: a held line that was skipped. _count holds the task's goal count.
+                    if (_count > 0) _workedUntil = run.NowMs;
                     _log.Add(result);
                 }
                 if (result is "task.failed" or "task.unavailable")
@@ -376,6 +383,8 @@ public sealed partial class Engine : IAsyncDisposable
                 partial |= result == "task.partial";
                 retry = 0;
                 round++;
+                if (round <= job.Rounds && job.IntervalSec > 0)
+                    await RoundInterval(run, job.IntervalSec, lifetime).ConfigureAwait(false);
             }
         }
         if (count != null) return true;
@@ -394,6 +403,20 @@ public sealed partial class Engine : IAsyncDisposable
         {
             lifetime.ThrowIfCancellationRequested();
             return _state == RunState.Paused;
+        }
+    }
+
+    // The interval of a task that loops on its own. Whatever is already past is not waited for.
+    private async Task RoundInterval(RunContext run, int seconds, CancellationToken lifetime)
+    {
+        long deadline = (run.FirstEndedMs ?? run.NowMs) + seconds * 1000L;
+        _log.Add("task.interval", seconds.ToString());
+        long left;
+        while ((left = deadline - Environment.TickCount64) > 0)
+        {
+            while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
+            run.Status("task.interval");
+            await Task.Delay((int)Math.Min(left, 200), lifetime).ConfigureAwait(false);
         }
     }
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
+import { Zap } from 'lucide-react'
 import L from 'leaflet'
-import { DiscoveryIcon, markerType } from './DiscoveryIcon'
+import { DiscoveryIcon, fromFarm, markerType } from './DiscoveryIcon'
 import { DiscoveryPins } from './DiscoveryPins'
 import { request } from '../bridge'
 import type { Atlas, Discovery, Route } from '../model'
@@ -21,9 +22,14 @@ export function DiscoveryFilters({ mapId, layers, setLayers }: {
       return <button className={kind} type="button" key={kind} aria-pressed={layers[kind]}
         title={t('layer.' + kind)} aria-label={t('layer.' + kind)} onClick={() => setLayers({ ...layers, [kind]: !layers[kind] })}>
         <DiscoveryIcon kind={kind} /><span>{t('discovery.' + kind)}</span>
-        <b>{today.ready ? marks.filter(mark => markerType(mark) === kind).length : '—'}</b>
+        <b>{today.ready ? marks.filter(mark => markerType(mark) === kind && !fromFarm(mark)).length : '—'}</b>
       </button>
     })}
+    <button className="farm" type="button" aria-pressed={layers.farm}
+      title={t('layer.farm')} aria-label={t('layer.farm')} onClick={() => setLayers({ ...layers, farm: !layers.farm })}>
+      <Zap size={16} /><span>{t('layer.farm')}</span>
+      <b>{today.ready ? marks.filter(mark => fromFarm(mark)).length : '—'}</b>
+    </button>
   </div>
 }
 
@@ -32,7 +38,8 @@ export function PatrolDrawing({ map, atlas, layers, route, selected, choose }: {
 }) {
   const { patrol, today } = useWorkspace()
   const ghosts = useGroup(map)
-  const items = useMemo(() => today.marks.filter(mark => mark.mapId === atlas.id && layers[markerType(mark)]),
+  const items = useMemo(() => today.marks.filter(mark => mark.mapId === atlas.id && layers[markerType(mark)] &&
+    (!fromFarm(mark) || layers.farm)),
     [today.marks, atlas.id, layers])
 
   // 其他已选路线只描绘航点间的虚线。当前路线的实线预览始终来自执行端规划器。

@@ -1,0 +1,63 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { compile, defaultFarmLoop, farmJobLoop, farmJobs, fromJob, readChecked, readFarmLoop, row, valid } from '../src/workflowPlan.ts'
+import { parseQueue } from '../src/queueMemory.ts'
+
+const plan = (...rows) => ({ id: 'plan', name: 'test', rows })
+const lines = [
+  { id: 'a1', name: 'A1', mapId: 'sprout-valley', mapVersion: '1', revision: 'r', source: 'local', pointCount: 3, flight: true, previewOnly: false, manualStart: false, purpose: 'farm' },
+  { id: 'a2', name: 'A2', mapId: 'sprout-valley', mapVersion: '1', revision: 'r', source: 'local', pointCount: 3, flight: true, previewOnly: false, manualStart: false, purpose: 'farm' },
+  { id: 'b1', name: 'B1', mapId: 'felis', mapVersion: '1', revision: 'r', source: 'local', pointCount: 3, flight: true, previewOnly: false, manualStart: false, purpose: 'farm' },
+  { id: 'x', name: 'preview', mapId: 'sprout-valley', mapVersion: '1', revision: 'r', source: 'local', pointCount: 3, flight: true, previewOnly: true, manualStart: false, purpose: 'farm' },
+]
+const farm = { lines, loop: { rounds: 3, multi: true, cooldownMin: 10 } }
+
+test('the farm task is the checked lines, one batch per map', () => {
+  const jobs = farmJobs(lines, farm.loop)
+  assert.deepEqual(jobs.map(job => [job.lines, job.rounds, job.intervalSec]), [[['a1', 'a2'], 3, 600], [['b1'], 3, 600]])
+  assert.ok(jobs.every(job => job.plugin === 'farm' && job.routeId === ''))
+  assert.deepEqual(farmJobs(lines, farm.loop, 'felis').map(job => job.lines), [['b1']])
+  assert.deepEqual(farmJobs([], farm.loop), [])
+})
+
+test('the loop comes from the farm settings or, when the row says so, from the workflow', () => {
+  assert.deepEqual(farmJobLoop(farm.loop, 'task'), { rounds: 3, intervalSec: 600 })
+  assert.deepEqual(farmJobLoop({ ...farm.loop, multi: false }, 'task'), { rounds: 3, intervalSec: 0 })
+  assert.deepEqual(farmJobLoop(farm.loop, 'workflow'), { rounds: 1, intervalSec: 0 })
+})
+
+test('a farm row in a workflow uses the farm page by default and the workflow when told to', () => {
+  const jobs = compile(plan(row('farm')), [], '', [], farm).jobs
+  assert.equal(jobs.length, 2)
+  assert.ok(jobs.every(job => job.plugin === 'farm' && job.rounds === 3 && job.intervalSec === 600))
+  const workflow = compile(plan({ ...row('farm'), loopSource: 'workflow' }), [], '', [], farm).jobs
+  assert.ok(workflow.every(job => job.rounds === 1 && job.intervalSec === undefined))
+  assert.throws(() => compile(plan(row('farm')), [], '', [], { lines: [], loop: defaultFarmLoop }), /wf.noFarmLines/)
+  assert.throws(() => compile(plan({ ...row('farm'), map: 'felis' }), [], '', [], { lines: lines.slice(0, 2), loop: defaultFarmLoop }), /wf.noFarmLines/)
+  // Only a row of a map with checked lines names lines.
+  assert.deepEqual(compile(plan({ ...row('farm'), map: 'felis' }), [], '', [], farm).jobs.map(job => job.lines), [['b1']])
+})
+
+test('the loop source is kept with a saved plan and a plan without it stays valid', () => {
+  const saved = { ...row('loop'), body: [{ ...row('farm'), loopSource: 'workflow' }] }
+  assert.ok(valid({ plans: [plan(saved)], selected: 'plan' }))
+  assert.ok(valid({ plans: [plan({ ...row('farm'), loopSource: 'task' })], selected: 'plan' }))
+  assert.equal(valid({ plans: [plan({ ...row('farm'), loopSource: 'elsewhere' })], selected: 'plan' }), false)
+  assert.equal(fromJob({ plugin: 'farm', routeId: '', lines: ['a1'], rounds: 2, intervalSec: 600, resume: false, category: 'daily' }).loopSource, 'task')
+})
+
+test('a farm batch survives the saved queue', () => {
+  const job = farmJobs(lines, farm.loop)[0]
+  assert.deepEqual(parseQueue(JSON.stringify([job])).jobs, [job])
+  assert.deepEqual(parseQueue(JSON.stringify([{ ...job, lines: [] }])).jobs, [])
+  assert.deepEqual(parseQueue(JSON.stringify([{ ...job, intervalSec: -1 }])).jobs, [])
+})
+
+test('the farm settings fall back to their defaults when the stored ones are unusable', () => {
+  assert.deepEqual(readFarmLoop(null), defaultFarmLoop)
+  assert.deepEqual(readFarmLoop('{"rounds":0,"multi":"yes","cooldownMin":5000}'), defaultFarmLoop)
+  assert.deepEqual(readFarmLoop('{"rounds":4,"multi":true,"cooldownMin":12.5}'), { rounds: 4, multi: true, cooldownMin: 12.5 })
+  assert.deepEqual(readChecked('["a","a","b"]'), ['a', 'b'])
+  assert.deepEqual(readChecked('{broken'), [])
+  assert.deepEqual(readChecked('[1]'), [])
+})

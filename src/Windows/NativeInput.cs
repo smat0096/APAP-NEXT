@@ -91,16 +91,16 @@ internal sealed class NativeInput
         Mouse(target, x, y, 0, 0x8000 | 0x4000 | 1);
     }
 
-    public void Button(Client target, InputChannel channel, Pixel position, bool right, bool up)
+    public void Button(Client target, InputChannel channel, Pixel position, bool right, bool middle, bool up)
     {
         if (channel == InputChannel.PostMessage)
         {
-            uint msg = (right ? 0x204u : 0x201u) + (up ? 1u : 0);
-            Message(target, msg, up ? 0 : right ? 2u : 1u, Pack(position.X, position.Y));
+            uint msg = (middle ? 0x207u : right ? 0x204u : 0x201u) + (up ? 1u : 0);
+            Message(target, msg, up ? 0u : middle ? 0x10u : right ? 2u : 1u, Pack(position.X, position.Y));
         }
         else
         {
-            Mouse(target, 0, 0, 0, (right ? 8u : 2u) << (up ? 1 : 0), up);
+            Mouse(target, 0, 0, 0, (middle ? 0x20u : right ? 8u : 2u) << (up ? 1 : 0), up);
         }
     }
 

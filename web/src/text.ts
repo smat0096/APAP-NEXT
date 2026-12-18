@@ -8,7 +8,8 @@ export function t(key: string, params?: Record<string, string | number>, fallbac
   const text = Object.hasOwn(words, key) ? words[key] : words[fallback]
   return params ? text.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? '')) : text
 }
-export function discoveryDetail({ detail, counts }: Discovery) {
+export function discoveryDetail({ detail, counts, source }: Discovery) {
+  if (source.startsWith('farm:')) return t('kibo.farmSource') + ' · ' + t(detail)
   if (!counts) return detail
   const text = t(counts.key, { mini: counts.mini, world: counts.world })
   return counts.reviewed ? t('discovery.reviewed', { text }) : text

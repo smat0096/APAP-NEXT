@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { reorderRoutes, restoreOrder, selectRoutes, sortedRoutes } from './routeOrder'
+import { routesFor } from '../routes'
 import { desktop, request, useActive, useRunId } from '../bridge'
 import type { Discovery, HistoryRow, Home, Job, PageResult, Summary } from '../model'
 import { report } from '../ui'
@@ -83,6 +84,7 @@ export function routeColor(id: string) {
 
 const storage = 'patrol.routes.v1'
 type RoutePrefs = { checked: string[]; hidden: string[]; order: string[] }
+const patrolLines = (home?: Home) => routesFor(home?.routes, 'patrol')
 function initial(home?: Home): RoutePrefs {
   try {
     const prefs = JSON.parse(localStorage.getItem(storage) || 'null')
@@ -90,10 +92,10 @@ function initial(home?: Home): RoutePrefs {
     if (prefs && ids(prefs.checked) && ids(prefs.hidden) && ids(prefs.order)) {
       const checked = [...new Set<string>(prefs.checked)]
       const order = [...new Set<string>(prefs.order)]
-      return { checked, hidden: prefs.hidden, order: restoreOrder(home?.routes ?? [], order, checked) }
+      return { checked, hidden: prefs.hidden, order: restoreOrder(patrolLines(home), order, checked) }
     }
   } catch { /* 无有效本地偏好时按路线库排序。 */ }
-  const preferred = home?.routes.find(row => row.id === home.preferredRoute && !row.previewOnly)
+  const preferred = patrolLines(home).find(row => row.id === home?.preferredRoute && !row.previewOnly)
   return { checked: preferred ? [preferred.id] : [], hidden: [], order: [] }
 }
 export function usePatrol(home?: Home) {
@@ -119,7 +121,8 @@ export function usePatrol(home?: Home) {
       saveFailed.current = true
     }
   }, [prefs, loaded, home?.dataRoot])
-  const routes = useMemo(() => sortedRoutes(home?.routes ?? [], prefs.order), [home?.routes, prefs.order])
+  // The patrol page knows patrol lines only. Checked, ordered and searched lists all start from here.
+  const routes = useMemo(() => sortedRoutes(patrolLines(home), prefs.order), [home?.routes, prefs.order])
   const byId = useMemo(() => new Map(routes.map(item => [item.id, item])), [routes])
   const checked = useMemo(() => prefs.checked.map(id => byId.get(id))
     .filter((r): r is Summary => !!r && !r.previewOnly), [prefs.checked, byId])
@@ -139,7 +142,7 @@ export function usePatrol(home?: Home) {
     set(p => ({ ...p, ...reorderRoutes(routes, p.checked, visible[from].mapId, ids) }))
   }
   function resetOrder(map: string) {
-    const ids = sortedRoutes(routes.filter(row => row.mapId === map)).map(row => row.id)
+    const ids = sortedRoutes(routesFor(routes, 'patrol', map)).map(row => row.id)
     set(p => ({ ...p, ...reorderRoutes(routes, p.checked, map, ids) }))
   }
   return { routes, checked, jobs, toggle, hidden: prefs.hidden, visibility, move, resetOrder, rounds, setRounds, resume, setResume, query, search }
