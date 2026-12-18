@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppWindow, Check, FolderOpen, Keyboard, Languages, Map, Monitor, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
-import { request, useActive } from './bridge'
+import { receive, request, useActive, useSnapshot } from './bridge'
 import { ThirdParty } from './Diagnostics'
 import type { Channel, DeviceOptions, Settings, WindowItem } from './model'
 import { t } from './text'
@@ -248,13 +248,32 @@ function PatrolOptions({ settings, update }: SectionProps) {
   </section>
 }
 
+function TurnStatus() {
+  const value = useSnapshot()?.learnedTurn
+  const active = useActive()
+  const { run, busy } = useAction()
+  return <div className="h-stack">
+    <small className="fill">{value == null ? t('settings.turnLearning') : t('settings.turnLearned', { n: value.toFixed(2) })}</small>
+    {value != null && <button className="link" disabled={active || busy}
+      onClick={() => run(async () => { receive(await request('resetTurn')) })}>
+      <RotateCcw size={14}/>{t('settings.turnReset')}
+    </button>}
+  </div>
+}
+
 function Calibration({ settings, update }: SectionProps) {
-  const { home, showMapDialog } = useWorkspace()
+  const { home, showMapDialog, scrollToAtlas } = useWorkspace()
+  const panel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!scrollToAtlas.current || !panel.current) return
+    panel.current.scrollIntoView({ block: 'start' })
+    scrollToAtlas.current = false
+  }, [home, scrollToAtlas])
   if (!home) return null
   const { atlas } = home
   return <>
     <PatrolOptions settings={settings} update={update} />
-    <section className="panel panel-section stack">
+    <section ref={panel} className="panel panel-section stack">
       <Caption side={<span className="tag">{t(atlas.hasImage ? 'atlas.loaded' : 'atlas.empty')}</span>}>
         {t('atlas.title')}
       </Caption>
@@ -268,6 +287,7 @@ function Calibration({ settings, update }: SectionProps) {
         })}</Fact>
       </div>
       <div className="h-stack">
+        <button className="button primary" onClick={() => showMapDialog('download')}>{t('atlas.download')}</button>
         <button className="button" onClick={() => showMapDialog('import')}>{t(atlas.hasImage ? 'atlas.replace' : 'atlas.import')}</button>
         <button className="button" onClick={() => showMapDialog('calibrate')}>{t('atlas.calibrate')}</button>
       </div>
@@ -285,6 +305,7 @@ function Calibration({ settings, update }: SectionProps) {
           <Numeric value={settings.miniPixelsPerMeter} {...limits.miniPixelsPerMeter} onChange={miniPixelsPerMeter => update({ miniPixelsPerMeter })} />
         </Field>
       </div>
+      <TurnStatus/>
     </section>
   </>
 }

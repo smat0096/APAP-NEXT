@@ -78,8 +78,8 @@ internal sealed class FarmLine : IActivity
             _checked = true;
             if (_held)
             {
-                run.Log.Add("farm.avoided");
-                run.Status("farm.avoided");
+                run.Log.Add("farmShiny.avoided");
+                run.Status("farmShiny.avoided");
                 return StepResult.Done;
             }
         }
@@ -88,10 +88,10 @@ internal sealed class FarmLine : IActivity
             case FarmStep.Running:
                 return StepResult.Continue;
         case FarmStep.Shiny:
-                run.Log.Add("farm.lineHeld");
+                run.Log.Add("farmShiny.lineHeld");
                 return StepResult.Done;
             case FarmStep.Done:
-                run.Log.Add("farm.summary", $"{_engine!.SpotsCleared}/{_engine.SpotsSkipped}");
+                run.Log.Add("farmShiny.summary", $"{_engine!.SpotsCleared}/{_engine.SpotsSkipped}");
                 return StepResult.Done;
             default:
                 // The engine gave the line up and has recorded the reason.

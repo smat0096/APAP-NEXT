@@ -75,13 +75,6 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
   return { ...records, ready, error, refresh: () => refresh(n => n + 1) }
 }
 
-const palette = ['#168957', '#2271B1', '#8460C2', '#A25932', '#C2426C', '#0B868C', '#536BB9', '#749530']
-export function routeColor(id: string) {
-  let hash = 0
-  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) | 0
-  return palette[Math.abs(hash) % palette.length]
-}
-
 const storage = 'patrol.routes.v1'
 type RoutePrefs = { checked: string[]; hidden: string[]; order: string[] }
 const patrolLines = (home?: Home) => routesFor(home?.routes, 'patrol')
@@ -107,6 +100,7 @@ export function usePatrol(home?: Home) {
       loadedFor(home.dataRoot)
     }
   }, [home, loaded])
+  const [previewId, preview] = useState('')
   const [rounds, setRounds] = useState(1)
   const [resume, setResume] = useState(false)
   const [query, search] = useState('')
@@ -130,7 +124,9 @@ export function usePatrol(home?: Home) {
     return selection.map(route => ({ routeId: route.id, plugin: 'patrol', rounds, resume, category: 'daily' }))
   }
   function toggle(ids: string[], add: boolean) {
-    set(p => ({ ...p, checked: selectRoutes(routes, p.checked, ids, add) }))
+    preview('')
+    set(p => ({ ...p, checked: selectRoutes(routes, p.checked, ids, add),
+      hidden: add ? p.hidden.filter(id => !ids.includes(id)) : p.hidden }))
   }
   function visibility(id: string) {
     set(p => ({ ...p, hidden: p.hidden.includes(id) ? p.hidden.filter(v => v !== id) : p.hidden.concat(id) }))
@@ -145,7 +141,7 @@ export function usePatrol(home?: Home) {
     const ids = sortedRoutes(routesFor(routes, 'patrol', map)).map(row => row.id)
     set(p => ({ ...p, ...reorderRoutes(routes, p.checked, map, ids) }))
   }
-  return { routes, checked, jobs, toggle, hidden: prefs.hidden, visibility, move, resetOrder, rounds, setRounds, resume, setResume, query, search }
+  return { routes, checked, previewId, preview, jobs, toggle, hidden: prefs.hidden, visibility, move, resetOrder, rounds, setRounds, resume, setResume, query, search }
 }
 export type Patrol = ReturnType<typeof usePatrol>
 export type Today = ReturnType<typeof useToday>

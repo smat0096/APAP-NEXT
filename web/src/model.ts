@@ -1,6 +1,11 @@
-export type Point = { x: number; y: number }
+export type Point = { x: number; y: number; z?: number | null }
+export type TrackPoint = Point & { pulse?: boolean }
 export type PointKind = 'stop' | 'pass' | 'interact' | 'takeoff' | 'land'
 export type Waypoint = Point & {
+  station?: {
+    seconds:number; soft:number; hard:number; mode?:string; inner?:Point[]; outer?:Point[]; sweep?:Point[]; laps?:number
+    bossCampKills?:number; bossRespawnS?:number; bossDailyLimit?:number
+  } | null
   kind: PointKind
   radius: number
   layer: number
@@ -10,6 +15,7 @@ export type Waypoint = Point & {
   bossName?: string | null
   bossLocale?: string | null
   height?: number | null
+  /** The world height a point was recorded at, for tasks that climb and descend by the difference. */
   altitude?: number | null
   altitudeSeconds?: number
   altitudeMode?: 'stop' | 'smooth'
@@ -27,6 +33,11 @@ export type Route = {
   loop: boolean
   flight?: boolean
   previewOnly?: boolean
+  farmOptions?: { smart: boolean; axis?: string[]; delay: number; deathRetryCount: number; rounds: number }
+}
+export type ConvertedLine = {
+  name: string; mapId: string; folder: string; farm: boolean; notes: string[]
+  route?: Route; approach?: Route; error?: string
 }
 export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision'> & {
   source: 'local' | 'builtin' | 'workshop'
@@ -34,7 +45,8 @@ export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revi
   flight: boolean
   previewOnly: boolean
   manualStart: boolean
-  purpose: 'patrol' | 'farm'
+  /** What the line is for. A line that states none is an ordinary line; lines of the farm batch are kept apart. */
+  purpose?: 'patrol' | 'farm_shiny'
 }
 export type Atlas = {
   id: string
@@ -80,7 +92,9 @@ export type Settings = {
   partyKeys: string
 }
 export type Job = {
-  plugin: 'patrol' | 'farm' | 'rewards' | 'mill' | 'hatch'
+  smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
+  deathRetryCount?: number
+  plugin: 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch'
   recipe?: number
   recipes?: number[]
   preferHighQuality?: boolean
@@ -88,15 +102,15 @@ export type Job = {
   rescan?: boolean
   intervalSec?: number
   quantity?: number
-  /** The lines of a task that runs several, as a farm batch does. */
+  /** The lines of a task that runs several: the farm batch names the lines of its batch. */
   lines?: string[]
   routeId: string
   rounds: number
   resume: boolean
   category: 'daily' | 'mail'
 }
-export type Plugin = { id: string; nameKey: string; version: string }
-/// Something recorded on a line: a special kibo found on it, or a spot on it that was cleared.
+
+/// Something recorded on a line of the farm batch: a special kibo found on it, or a spot on it that was cleared.
 export type LineEvent = {
   id: number
   time: string
@@ -108,10 +122,16 @@ export type LineEvent = {
   image: string
   state: '' | 'caught' | 'false'
 }
+export type Plugin = { outputs?: { key: string; type: string }[]; id: string; nameKey: string; version: string }
+export type ExploreOptions = { locate: boolean; scan: boolean; rotate: boolean }
 export type Snapshot = {
+  learnedTurn?: number
+  explore?: ExploreOptions
+  coverage?: Point[]
   workflow?: import('./workflowPlan').FlowProgress | null
-  cleared?: (Point & { ageMs: number })[]
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
+  /** Spots the farm batch cleared lately, with their age, for the rings that show when the mobs are due back. */
+  cleared?: (Point & { ageMs: number })[]
   mapId?: string
   runId: number
   state: 'idle' | 'running' | 'paused' | 'stopped' | 'done' | 'failed'
@@ -121,6 +141,7 @@ export type Snapshot = {
   goalIndex: number
   goalCount: number
   completedActions?: number
+  remainingSeconds?: number
   round: number
   rounds: number
   queue: Job[]
@@ -141,10 +162,14 @@ export type Snapshot = {
     heldCount: number
   }
   pose?: Point | null
+  poseMs: number
+  mounted: boolean
+  flying: boolean
   headingDeg?: number | null
   cameraDeg?: number | null
   confidence: number
-  measured: Point[]
+  measured: TrackPoint[]
+  measuredCount: number
   prediction: Point[]
   rejoin: Point[]
   target?: Point | null
@@ -171,7 +196,13 @@ export type WindowItem = {
   width: number
   height: number
 }
+export type HistoryGroup = 'patrol' | 'farm' | 'other'
+export type PlannedJob = { index: number; name: string; routeId: string; mapId: string; rounds: number }
+export type Attempt = { index: number; round: number; retry: number; run: HistoryRow }
+export type Batch = { id: number; time: string; closed: number; legacy: boolean; jobs: PlannedJob[]; attempts: Attempt[] }
+export type SavedPlan = { route: Route; plan: Plan }
 export type HistoryRow = {
+  completedActions?: number
   reason?: string
   id: number
   routeId?: string
@@ -188,7 +219,12 @@ export type HabitatMatch = {
   habitat?: (Point & { id: string; label: string; distance: number }) | null
   association?: 'matched' | 'ambiguous' | 'occupied' | 'far' | 'unavailable' | 'unverified' | 'boss' | null
 }
+export type ReviewState = '' | 'falsePositive' | 'caught'
 export type Discovery = HabitatMatch & {
+  farm?: boolean
+  encounter?: boolean
+  unlocated?: boolean
+  review?: ReviewState
   id: number
   time: string
   kind: string
@@ -219,43 +255,55 @@ export type Work = {
 }
 type PageQuery = { page: number; size: number }
 export type PageResult<T> = { total: number; items: T[] }
-export type TrackPage = { points: Point[]; before?: number | null }
+export type TrackPage = { points: TrackPoint[]; before?: number | null }
 type Calibration = Pick<Atlas, 'version' | 'metersPerPixel'>
 type ById = { id: string }
 type Version = ById & { version: string }
 
+export type CursorItem = { id: string; no: string; name: string; variants: string[] }
 export interface Commands {
+  cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]
   cycles: [void, Cycles]
+  lineEvents: [{ scope: string; kind?: string }, LineEvent[]]
+  resolveLine: [{ id: number; state: 'caught' | 'false' }, boolean]
+  forgetLine: [{ id: number }, boolean]
   windows: [void, WindowItem[]]
   settings: [{ settings: Settings }, Settings]
   chooseExe: [void, string | null]
   chooseMap: [Calibration, Atlas | null]
+  downloadMap: [{ id: string; source: string }, boolean]
+  mapProgress: [void, { phase: string; count: number } | null]
+  cancelMap: [void, boolean]
   selectMap: [ById, Pick<Home, 'atlas' | 'atlases' | 'routes' | 'preferredRoute'>]
   calibrate: [Calibration, Atlas]
   routes: [void, Summary[]]
   route: [ById, Route]
   saveRoute: [{ route: Route; asCopy: boolean }, Route]
   deleteRoute: [ById & { baseHash?: string }, boolean]
-  preview: [{ route: Route }, Plan]
+  preview: [{ route: Route; background?: boolean }, Plan]
+  convertRoutes: [{ source: string; mapId: string }, ConvertedLine[]]
   importRoute: [void, Route | null]
   exportRoute: [ById, string | null]
   exportWorkflow: [import('./workflowPlan').WorkflowFile, string | null]
   exportPlaylist: [{ jobs: Job[] }, string | null]
   start: [{ jobs: Job[]; workflow?: import('./workflowPlan').Schedule }, Snapshot]
+  explore: [{ mapId: string; mode: ExploreOptions }, Snapshot]
   pause: [void, Snapshot]
   resume: [void, Snapshot]
   stop: [void, Snapshot]
   ping: [void, Snapshot]
-  history: [PageQuery, PageResult<HistoryRow>]
+  flowLogs: [{ id: string; page: number }, import('./workflowPlan').ModuleLog[]]
+  batches: [PageQuery & { plugin: HistoryGroup }, PageResult<Batch>]
+  batchPlan: [{ id: number; slot: number }, SavedPlan | null]
+  history: [PageQuery & { plugin?: HistoryGroup }, PageResult<HistoryRow>]
+  resetTurn: [void, Snapshot]
   lastPatrol: [void, HistoryRow | null]
   discoveries: [PageQuery, PageResult<Discovery>]
-  track: [{ id: number; before?: number }, TrackPage]
+  track: [{ id: number; before?: number; through?: number }, TrackPage]
   mark: [{ position: Point; detail: string; mapId: string }, Discovery]
+  reviewDiscovery: [{ id: number; mapId: string; state: ReviewState }, boolean]
   deleteMark: [{ id: number }, boolean]
-  lineEvents: [{ scope: string; kind?: string }, LineEvent[]]
-  resolveLine: [{ id: number; state: 'caught' | 'false' }, boolean]
-  forgetLine: [{ id: number }, boolean]
   workshop: [{ refresh: boolean }, Work[]]
   playlist: [ById, Job[]]
   install: [ById, Work[]]

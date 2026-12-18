@@ -7,7 +7,7 @@ namespace Apap.Games.AzurPromilia;
 public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor }
 
 /// <summary>Closed-loop ground steering. Only measured points advance the path cursor.</summary>
-public sealed class Movement(Settings settings, GroundPlanner planner)
+public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalibration calibration)
 {
     private PathCursor? _path;
     private WorldPoint? _previous;
@@ -17,8 +17,6 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
     private long _turnUntil;
     private long _lastProgress;
     private double _speed = settings.MoveMetersPerSecond;
-    // Routes follow one another: each starts from the sensitivity the last one learned.
-    private readonly YawCalibration _yaw = new(settings.TurnPixelsPerDegree, keepLearned: true);
     private double? _beforeTurn;
     private double? _expectedCamera;
     private int _turnsWithoutMotion;
@@ -61,7 +59,6 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
         _beforeTurn = _travelHeading = _expectedCamera = null;
         _turnsWithoutMotion = 0;
         _speed = settings.MoveMetersPerSecond;
-        _yaw.Reset();
         _moving = false;
         _brakeUntil = 0;
         _lastAdvance = 0;
@@ -199,10 +196,12 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
             if (afterTurn is { } measuredDeg)
             {
                 double observed = Geometry.Turn(prior, measuredDeg);
-                if (_yaw.Observe(_lastTurn, observed))
+                bool learning = calibration.Estimate.Learned == null;
+                if (calibration.Observe(_lastTurn, observed))
                 {
                     _expectedCamera = measuredDeg;
-                    run.Log.Add("nav.yawCalibrated", $"ppd={_yaw.PixelsPerDegree:F2}");
+                    if (learning && calibration.Estimate.Learned != null)
+                        run.Log.Add("nav.yawCalibrated", $"ppd={calibration.PixelsPerDegree:F2}");
                 }
             }
             _beforeTurn = null;
@@ -246,7 +245,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
                 Halt(run, true);
                 return DriveResult.Moving;
             }
-            _lastTurn = (int)Math.CopySign(Math.Clamp(Math.Abs(yaw * _yaw.PixelsPerDegree), 1, 460), yaw);
+            _lastTurn = Geometry.TurnPixels(yaw, calibration.PixelsPerDegree);
             if (++_turnsWithoutMotion > 10)
             {
                 Halt(run, true);
@@ -254,7 +253,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
                 return DriveResult.Reanchor;
             }
             _beforeTurn = scene.CameraDeg ?? scene.HeadingDeg;
-            _expectedCamera = (facing.Value + _lastTurn / _yaw.PixelsPerDegree + 360) % 360;
+            _expectedCamera = (facing.Value + _lastTurn / calibration.PixelsPerDegree + 360) % 360;
             run.Send(new(InputKind.Turn, Value: _lastTurn));
             _turnUntil = now + 190;
             run.Status("nav.turn");

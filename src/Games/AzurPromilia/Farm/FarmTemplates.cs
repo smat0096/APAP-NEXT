@@ -10,7 +10,7 @@ internal sealed class FarmTemplates : IDisposable
     private static readonly double[] NameplateScales = [0.58, 0.68, 0.78, 0.9, 1.02, 1.18];
     private readonly List<Mat> _owned = [];
 
-    public static string Folder => Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "farm");
+    public static string Folder => Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "farm_shiny");
     private readonly string? _localized;
 
     /// <summary>The special kibo icon, shared with patrol.</summary>
@@ -28,7 +28,7 @@ internal sealed class FarmTemplates : IDisposable
     public FarmTemplates(string locale)
     {
         _localized = string.IsNullOrEmpty(locale) || locale.Length > 35 || locale.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')
-            ? null : Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "visual", locale, "farm");
+            ? null : Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "visual", locale, "farm_shiny");
         var plates = new List<(Mat, double)>();
         if (Own(Read("enemy-level-badge.png", ImreadModes.Grayscale, localized: true)) is { } level)
         {

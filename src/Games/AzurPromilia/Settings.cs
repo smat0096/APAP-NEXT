@@ -11,6 +11,9 @@ public sealed record Settings(
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50,
     string OcrEngine = "windows")
 {
+    public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
+        Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
+
     public static Settings Defaults() => new(
         new(ProcessName: "AzurPromilia", Input: new()),
         new()
@@ -58,4 +61,4 @@ public sealed record Settings(
 }
 
 public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph Pages,
-    AtlasInfo Atlas, string? MapPath);
+    AtlasInfo Atlas, string? MapPath, NavMeshPack? NavMesh = null);

@@ -6,16 +6,16 @@ import { t, time } from './text'
 
 const shot = (name: string) => 'https://atlas.next.invalid/found.jpg?name=' + encodeURIComponent(name)
 
-/** Special kibo found on farm lines. An open record holds its line until it is settled here. */
+/** Special kibo found on the lines of the farm batch. An open record holds its line until it is settled here. */
 export function useFoundEvents() {
   const [events, setEvents] = useState<LineEvent[]>()
-  useEffect(() => { void request('lineEvents', { scope: 'farm', kind: 'found' }).then(setEvents, () => {}) }, [])
+  useEffect(() => { void request('lineEvents', { scope: 'farm_shiny', kind: 'found' }).then(setEvents, () => {}) }, [])
   function settle(id: number, state: 'caught' | 'false') {
-    void request('resolveLine', { id, state }).then(() => request('lineEvents', { scope: 'farm', kind: 'found' }), () => {})
+    void request('resolveLine', { id, state }).then(() => request('lineEvents', { scope: 'farm_shiny', kind: 'found' }), () => {})
       .then(next => { if (next) setEvents(next) })
   }
   function forget(id: number) {
-    void request('forgetLine', { id }).then(() => request('lineEvents', { scope: 'farm', kind: 'found' })).then(setEvents, () => {})
+    void request('forgetLine', { id }).then(() => request('lineEvents', { scope: 'farm_shiny', kind: 'found' })).then(setEvents, () => {})
   }
   return { events: events ?? [], loaded: events !== undefined, settle, forget }
 }
@@ -27,11 +27,11 @@ export function openFirst(events: LineEvent[]) {
   return [...events].sort((a, b) => (!a.state === !b.state ? b.id - a.id : a.state ? 1 : -1))
 }
 
-export function FarmRecords({ records, lineName, limit = 6 }: {
+export function FarmShinyRecords({ records, lineName, limit = 6 }: {
   records: FoundEvents; lineName: (id: string) => string | undefined; limit?: number
 }) {
   const shown = openFirst(records.events).slice(0, limit)
-  if (!shown.length) return <p className="wf-hint">{records.loaded ? t('farm.noRecords') : t('common.loading')}</p>
+  if (!shown.length) return <p className="wf-hint">{records.loaded ? t('farmShiny.noRecords') : t('common.loading')}</p>
   return <ul className="wf-found">
     {shown.map(e => <li key={e.id}>
       {e.image && <img src={shot(e.image)} alt={t('wf.foundShot')} title={t('wf.foundShot')}

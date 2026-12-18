@@ -72,7 +72,7 @@ def convert_line(line: dict, map_id: str, scale: float, origin_radius: float) ->
             point.update(kind="stop" if waypoint.get("farm_seconds") else "pass", radius=3, layer=0, travel="air")
         points.append(point)
     return {"id": "", "name": line["name"], "mapId": map_id, "mapVersion": "1", "revision": 1, "loop": False,
-            "flight": True, "purpose": "farm", "points": points, "fences": [], "roads": []}
+            "flight": True, "purpose": "farm_shiny", "points": points, "fences": [], "roads": []}
 
 
 def file_name(line: dict) -> str:
@@ -130,9 +130,9 @@ def main() -> int:
                     print(f"Absent {name}")
                     continue
                 stored = json.loads(dest.read_bytes())
-                if stored.get("purpose") == "farm":
+                if stored.get("purpose") == "farm_shiny":
                     continue
-                stored["purpose"] = "farm"
+                stored["purpose"] = "farm_shiny"
                 dest.write_bytes(json.dumps(stored, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8"))
                 print(f"Marked {name} as a farm line")
                 continue

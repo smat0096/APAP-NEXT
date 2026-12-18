@@ -3,7 +3,7 @@ using OpenCvSharp;
 namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>
-/// Channel is "farm.hit.minimap" or "farm.hit.screen": a text key naming where the icon was seen.
+/// Channel is "farmShiny.hit.minimap" or "farmShiny.hit.screen": a text key naming where the icon was seen.
 /// Offsets are from the centre of the 188 px minimap crop; both are zero for a screen hit.
 /// </summary>
 public sealed record SpecialHit(bool Detected, string Channel, double Confidence, double OffsetX = 0, double OffsetY = 0)
@@ -52,7 +52,7 @@ public sealed class SpecialIcon : IDisposable
 
     private static Mat? Read()
     {
-        string path = Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "farm",
+        string path = Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "farm_shiny",
             "special-kibo-icon.png");
         if (!File.Exists(path)) return null;
         using var image = Cv2.ImRead(path, ImreadModes.Unchanged);
@@ -116,7 +116,7 @@ internal sealed class SpecialKibo(SpecialIcon icon)
     /// <summary>Official icon at six scales inside the 188 px minimap crop, 90 px from the centre at most.</summary>
     public SpecialHit DetectOnMinimap(Mat frame)
     {
-        var miss = new SpecialHit(false, "farm.hit.minimap", 0);
+        var miss = new SpecialHit(false, "farmShiny.hit.minimap", 0);
         if (icon.Minimap.Length == 0 || frame.Cols < 238 || frame.Rows < 217) return miss;
         using var roi = frame.SubMat(29, 217, 50, 238);
         int roiWidth = roi.Cols, roiHeight = roi.Rows;
@@ -152,7 +152,7 @@ internal sealed class SpecialKibo(SpecialIcon icon)
                 Cv2.Circle(work, at, Math.Max(patternWidth, patternHeight) / 2, Scalar.All(-1.0), -1);
             }
         }
-        return detected ? new(true, "farm.hit.minimap", best, bestX, bestY) : miss;
+        return detected ? new(true, "farmShiny.hit.minimap", best, bestX, bestY) : miss;
     }
 
     /// <summary>
@@ -161,7 +161,7 @@ internal sealed class SpecialKibo(SpecialIcon icon)
     /// </summary>
     public SpecialHit DetectScreen(Mat frame)
     {
-        var miss = new SpecialHit(false, "farm.hit.screen", 0);
+        var miss = new SpecialHit(false, "farmShiny.hit.screen", 0);
         int width = frame.Cols, height = frame.Rows;
         if (icon.Screen.Length == 0 || width < 640 || height < 360) return miss;
         int quarterWidth = Math.Max(160, width / 4), quarterHeight = Math.Max(90, height / 4);
@@ -244,7 +244,7 @@ internal sealed class SpecialKibo(SpecialIcon icon)
                 (best, detected) = (peak, true);
             }
         }
-        return detected ? new(true, "farm.hit.screen", best) : miss;
+        return detected ? new(true, "farmShiny.hit.screen", best) : miss;
     }
 
     private static int Round(double value) => (int)Math.Round(value, MidpointRounding.ToEven);

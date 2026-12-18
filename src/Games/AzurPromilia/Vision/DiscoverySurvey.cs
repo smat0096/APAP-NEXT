@@ -307,10 +307,10 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
     }
 }
 
-internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, string? modelRoot,
-    double sampleMeters = 50) : IDisposable
+public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, string? modelRoot,
+    double sampleMeters = 50, bool exploring = false) : IDisposable
 {
-    private readonly DiscoverySurvey _survey = new(atlas, miniMetersPerPixel, reviewSpecial: true);
+    private readonly DiscoverySurvey _survey = new(atlas, miniMetersPerPixel, reviewSpecial: !exploring);
     private DiscoveryVision? _vision;
     // The farm engine's judgement of the icon has priority: three hits in four scans record a special
     // at once. The survey below it keeps producing the refined fix, the review and the archive.
@@ -320,7 +320,8 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
     private long _judgeAfter;
     private long _frame = -1;
     private long _next;
-    private bool _disabled;
+    public bool Disabled { get; private set; }
+    public long? ScannedFrame { get; private set; }
     private DiscoveryArchive? _archive;
     private DateTime _day;
     private Task _review = Task.CompletedTask;
@@ -329,6 +330,7 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
     public void Reset()
     {
         _survey.Reset(keepConfirmed: true);
+        ScannedFrame = null;
         _archive?.Discontinuity();
         _frame = -1;
         _next = 0;
@@ -337,7 +339,7 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
 
     public bool Scan(Frame frame, Scene scene, WorldPoint position, RunContext run)
     {
-        if (_disabled || scene.Page != "ap.world" || scene.Overlay != null || scene.InCombat ||
+        if (Disabled || scene.Page != "ap.world" || scene.Overlay != null || scene.InCombat ||
             scene.MiniMap is not { } region || frame.Sequence != scene.FrameId ||
             run.Live.Confidence < .43 || !atlas.Contains(position))
         {
@@ -362,7 +364,7 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
             _special ??= new(_icon);
             if (_vision == null)
             {
-                _disabled = true;
+                Disabled = true;
                 run.Log.Add("discovery.disabled");
                 return false;
             }
@@ -370,13 +372,14 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
             var judged = Judge(frame, position, run, frame.CapturedMs, now);
             var fixes = _survey.Add(frame.CapturedMs, position, judged is { } sample ? [.. LastHits, sample] : LastHits,
                 _vision.Fingerprint);
+            if (!_survey.ReusedView) ScannedFrame = frame.Sequence;
             if (_survey.Review != ReviewEvent.None)
                 run.Log.Add(_survey.Review switch {
                     ReviewEvent.Started => "discovery.review", ReviewEvent.Passed => "discovery.verified",
                     _ => "discovery.unverified" });
             foreach (var fix in fixes)
-                run.Journal.RecordDiscovery(KiboResources.Origin(run.Id), fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, fix.Proof, now);
-            _archive ??= new DiscoveryArchive(atlas, miniMetersPerPixel, sampleMeters, run.Id, run.Journal, run.Log);
+                run.Journal.RecordDiscovery(KiboResources.Origin(run.Id, exploring), fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, fix.Proof, now);
+            _archive ??= new DiscoveryArchive(atlas, miniMetersPerPixel, sampleMeters, run.Id, run.Journal, run.Log, exploring);
             _archive.Capture(frame, region, position, _survey, fixes, now);
             return _survey.Reviewing;
         }
@@ -426,6 +429,12 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
             $"discovery.near|{(minimap ? 1 : 0)}|{(minimap ? 0 : 1)}", 200, null, now);
         run.Log.Add("discovery.judged", hit.Channel);
         return minimap ? new(DiscoveryVision.Special, hit.OffsetX * scale, hit.OffsetY * scale, 1, false) : null;
+    }
+
+    public void Encounter(Frame frame, PixelRect mini, IconHit hit, WorldPoint? position, RunContext run)
+    {
+        var archive = new DiscoveryArchive(atlas, miniMetersPerPixel, sampleMeters, run.Id, run.Journal, run.Log);
+        _review = Task.WhenAll(_review, archive.EncounterAsync(frame, mini, hit, position, run.Live.GoalIndex));
     }
 
     private void FinishDay()

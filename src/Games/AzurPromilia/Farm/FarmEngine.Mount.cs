@@ -51,13 +51,13 @@ public sealed partial class FarmEngine
                 // The wheel only opens once the key is released, so it is looked for over the next second and a half.
                 var opened = Wheel();
                 if (opened is { Slot: > 0 } slot) return Choose(now, slot, true);
-                if (opened is not null) return MountFailed(run, "farm.noFlyingMount");
+                if (opened is not null) return MountFailed(run, "farmShiny.noFlyingMount");
                 if (++_probes < 7)
                 {
                     _script.Wait(200);
                     return FarmStep.Running;
                 }
-                if (_longAttempt >= 2) return MountFailed(run, "farm.mountFailed");
+                if (_longAttempt >= 2) return MountFailed(run, "farmShiny.mountFailed");
                 _longAttempt++;
                 _script.Wait(250);
                 LongPress(now);
@@ -94,7 +94,7 @@ public sealed partial class FarmEngine
         }
         // Without the wheel title the wheel cannot be read, so the three presses are trusted.
         if (_vision.Templates.WheelHeader is null) return Mounted(run, now);
-        if (_longDone) return MountFailed(run, "farm.mountFailed");
+        if (_longDone) return MountFailed(run, "farmShiny.mountFailed");
         (_longDone, _longAttempt) = (true, 1);
         LongPress(now);
         return FarmStep.Running;
@@ -158,7 +158,7 @@ public sealed partial class FarmEngine
             if (hold - 205 >= 6200) _climbDashes.Enqueue(now + 6305);
         }
         _keys.SetClimb(run, true);
-        run.Status("farm.climb");
+        run.Status("farmShiny.climb");
         return FarmStep.Running;
     }
 

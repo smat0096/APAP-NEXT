@@ -3,13 +3,13 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-internal enum PositionCheck { Accept, Wait, Missing, Relocate }
+public enum PositionCheck { Accept, Wait, Missing, Relocate }
 
 /// <summary>
 /// A landing prior or a single result after prolonged signal loss can guide the local search,
 /// but neither may drive movement. Normal travel consumes each usable observation immediately.
 /// </summary>
-internal sealed class PositionContinuity
+public sealed class PositionContinuity
 {
     private readonly record struct Sample(WorldPoint Point, long At, bool Flying, bool Mounted, double Heading);
 
@@ -47,7 +47,7 @@ internal sealed class PositionContinuity
     /// <summary>A fighting owner steers by position while enemies are engaged, so a battle on screen
     /// only invalidates the fix for everyone else.</summary>
     public PositionCheck Check(Scene scene, long capturedMs, long source, int epoch,
-        MiniFix? fix, double metersPerSecond, bool tolerateMissing, bool duringBattle)
+        MiniFix? fix, double metersPerSecond, bool tolerateMissing, bool duringBattle = false)
     {
         if (_source != source || _epoch != epoch)
         {

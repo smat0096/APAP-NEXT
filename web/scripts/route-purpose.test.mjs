@@ -16,6 +16,6 @@ function sources(dir) {
 test('nothing reads the route library by map alone', () => {
   const offenders = sources(path.join(root, 'src'))
     .filter(file => !/[\\/](routes|routeOrder)\.ts$/.test(file))
-    .filter(file => /routes\.filter\(\s*(\w+) => \1\.mapId === /.test(readFileSync(file, 'utf8')))
+    .filter(file => /routes\.filter\(\s*(\w+)\s*=>\s*\1\.mapId === /.test(readFileSync(file, 'utf8')))
   assert.deepEqual(offenders.map(file => path.relative(root, file)), [])
 })

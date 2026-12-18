@@ -38,7 +38,7 @@ public sealed partial class FarmEngine
             run.Send(Tap(_party[0], 45));
             _script.Wait(130);
         }
-        run.Status("farm.fight");
+        run.Status("farmShiny.fight");
     }
 
     private FarmStep Fight(RunContext run, long now)
@@ -135,7 +135,7 @@ public sealed partial class FarmEngine
         if (_scanStep >= 5 && _turned >= 360 || _scanStep >= 11) return ScanEnded(run, now);
         _scanStep++;
         // 60 degrees, sent as six smaller moves so the camera keeps up.
-        int step = (int)Math.Round(Math.Clamp(60 * _pixels.PixelsPerDegree, 360, 1400));
+        int step = (int)Math.Round(Math.Clamp(60 * _calibration.PixelsPerDegree, 360, 1400));
         for (int i = 0; i < 6; i++)
             _script.Add(new(InputKind.Turn, Value: step / 6 + (i == 5 ? step - step / 6 * 6 : 0)), i < 5 ? 8 : 115);
         return FarmStep.Running;
@@ -157,7 +157,7 @@ public sealed partial class FarmEngine
     private FarmStep Centre(double columnX, Stage next)
     {
         _fight = next;
-        int dx = Math.Clamp((int)Math.Round((columnX - 960) * 0.042 * _pixels.PixelsPerDegree), -280, 280);
+        int dx = Math.Clamp((int)Math.Round((columnX - 960) * 0.042 * _calibration.PixelsPerDegree), -280, 280);
         if (Math.Abs(dx) <= 14) return FarmStep.Running;
         for (int i = 0; i < 4; i++) _script.Add(new(InputKind.Turn, Value: dx / 4 + (i == 3 ? dx - dx / 4 * 4 : 0)), 7);
         _script.Wait(40);
@@ -219,7 +219,7 @@ public sealed partial class FarmEngine
         _leashStreak = outside ? _leashStreak + 1 : 0;
         if (_leashStreak >= 3)
         {
-            run.Status("farm.leashed");
+            run.Status("farmShiny.leashed");
             return LeaveFight(run, Exit.Leashed);
         }
         var picture = _vision.Frame1080;
@@ -238,12 +238,12 @@ public sealed partial class FarmEngine
             long sinceHit = _lastHitAt is { } hit ? now - hit : now - _fightStartedAt;
             if (!_everSawCombo && now - _fightStartedAt >= 3000)
             {
-                run.Status("farm.noHit");
+                run.Status("farmShiny.noHit");
                 return LeaveFight(run, Exit.NoTarget);
             }
             if (_combo && _bar is null && sinceHit >= 6000)
             {
-                run.Status("farm.disengaged");
+                run.Status("farmShiny.disengaged");
                 return LeaveFight(run, Exit.TimedOut);
             }
             double row = _bar is { } low ? low.CenterY : 9999;
@@ -290,7 +290,7 @@ public sealed partial class FarmEngine
             _absentTicks++;
             if (_absentTicks >= (_everSawCombo ? 3 : 4) && now - _absentSince >= (_everSawCombo ? 380 : 550))
             {
-                run.Status("farm.roundDone");
+                run.Status("farmShiny.roundDone");
                 return LeaveFight(run, _everSawCombo ? Exit.Cleared : Exit.NoTarget);
             }
         }
@@ -328,13 +328,13 @@ public sealed partial class FarmEngine
         if (_clearedRounds > 0)
         {
             SpotsCleared++;
-            run.Log.Add("farm.spotCleared", _clearedRounds.ToString());
+            run.Log.Add("farmShiny.spotCleared", _clearedRounds.ToString());
             SpotCleared?.Invoke(_points[_index].Position);
         }
         else
         {
             SpotsSkipped++;
-            run.Log.Add("farm.spotEmpty");
+            run.Log.Add("farmShiny.spotEmpty");
         }
         _cleared.Add(_index);
         _combatCooldownUntil = now + 500;

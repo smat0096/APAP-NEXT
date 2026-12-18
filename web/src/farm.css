@@ -1,12 +1,7 @@
-.farm-page { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
-.farm-card { display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 14px 18px 18px; }
-.farm-card .caption span { color: var(--muted); font-size: 12px; }
-.farm-map h3 { margin: 2px 0 4px; font-size: 13px; }
-.farm-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.farm-lines li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 24px; }
-.farm-lines label { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.farm-lines label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.farm-held { color: var(--green-text); flex: none; }
-.farm-status { display: flex; align-items: center; gap: 8px; margin: 0; }
-.farm-records { grid-column: 1 / -1; }
-.farm-records .wf-found img { max-width: 96px; }
+.farm-options { display:grid; gap:10px; width:100%; min-width:0; flex:1 0 100% }
+.farm-options b { color:var(--green-text); margin-top:6px }
+.farm-options button { padding:6px 12px; border-radius:12px; background:var(--panel); border:1px solid var(--edge) }
+.farm-options button:hover { color:var(--green-text); background:var(--wash) }
+.farm-strip { display:flex; flex-wrap:wrap; gap:6px }
+.farm-options b + .farm-strip button { background:var(--active); color:var(--green-text) }
+.farm-options small { line-height:1.6 }

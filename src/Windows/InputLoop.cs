@@ -261,7 +261,7 @@ internal sealed class InputLoop : IDisposable
             InputKind.Press => _channels.Click,
             _ => _channels.Keyboard
         };
-        if (channel != InputChannel.PostMessage && !_foreground && action.Kind != InputKind.Release) return;
+        if ((action.ForegroundOnly || channel != InputChannel.PostMessage) && !_foreground && action.Kind != InputKind.Release) return;
         // A press does not place the cursor. Its messages still carry a position: the centre of the window.
         var start = action.Kind == InputKind.Press ? _client.Clamp(new Pixel(_client.Width / 2, _client.Height / 2)) : _client.Clamp(action.From);
         Interlocked.Exchange(ref _lastActionMs, Environment.TickCount64);
@@ -287,17 +287,21 @@ internal sealed class InputLoop : IDisposable
             case InputKind.Press:
                 ReleasePointer();
                 bool drag = action.Kind == InputKind.Drag, press = action.Kind == InputKind.Press;
-                // "rbutton" and "mbutton" name the other two buttons. An empty key is the left one.
-                bool right = action.Key is "right" or "rbutton";
-                bool middle = action.Key is "middle" or "mbutton";
                 var end = drag ? _client.Clamp(action.To) : start;
+                var button = action.Key?.ToLowerInvariant() switch
+                {
+                    "middle" or "mbutton" => PointerButton.Middle,
+                    "right" or "rbutton" => PointerButton.Right,
+                    _ => PointerButton.Left
+                };
                 var ms = Duration(action, drag ? 280 : press ? 55 : 80);
                 // Move cursor first and let game UI process hover before pressing mouse down,
                 // preventing clicks from firing at the previous/stale cursor coordinate or mid-hover.
                 // A press acts where the cursor already is, so it neither moves nor waits.
-                int hoverMs = press ? 0 : drag ? 45 : 90;
-                if (!press) _native.Move(_client, channel, start);
-                _mouse = new MouseHold(channel, right, middle, press, start, end, Now + hoverMs, ms);
+                int hoverMs = drag ? 45 : 90;
+                if (button == PointerButton.Middle || press) hoverMs = 0;
+                else _native.Move(_client, channel, start);
+                _mouse = new MouseHold(channel, button, press, start, end, Now + hoverMs, ms);
                 break;
             case InputKind.Scroll:
                 _native.Scroll(_client, channel, start, action.Value);
@@ -322,8 +326,8 @@ internal sealed class InputLoop : IDisposable
         {
             if (now < button.PressAt) return;
             button.Pressed = true;
-            if (!button.Still) _native.Move(_client, button.Channel, button.Start);
-            _native.Button(_client, button.Channel, button.Start, button.Right, button.Middle, false);
+            if (button.Button != PointerButton.Middle && !button.Still) _native.Move(_client, button.Channel, button.Start);
+            _native.Button(_client, button.Channel, button.Start, button.Button, false);
             return;
         }
         double t = Math.Clamp((double)(now - button.PressAt) / button.Duration, 0, 1);
@@ -332,7 +336,7 @@ internal sealed class InputLoop : IDisposable
             button.Start.Y + (int)Math.Round((button.End.Y - button.Start.Y) * t));
         if (button.Position != position)
         {
-            _native.Move(_client, button.Channel, position, button.Middle ? 0x10u : button.Right ? 2u : 1u);
+            _native.Move(_client, button.Channel, position, (uint)button.Button);
             button.Position = position;
         }
         if (t >= 1) ReleasePointer();
@@ -350,7 +354,7 @@ internal sealed class InputLoop : IDisposable
         if (_mouse is not { } button) return;
         _mouse = null;
         if (!button.Pressed) return;
-        try { _native.Button(_client, button.Channel, button.Position, button.Right, button.Middle, true); }
+        try { _native.Button(_client, button.Channel, button.Position, button.Button, true); }
         catch (Exception) { _native.Fault(); }
     }
 
@@ -374,12 +378,10 @@ internal sealed class InputLoop : IDisposable
     }
 
     // Still marks a press: the cursor is neither placed nor dragged, only the button changes.
-    private sealed class MouseHold(InputChannel channel, bool right, bool middle, bool still, Pixel start, Pixel end,
-        long pressAt, int duration)
+    private sealed class MouseHold(InputChannel channel, PointerButton button, bool still, Pixel start, Pixel end, long pressAt, int duration)
     {
         public readonly InputChannel Channel = channel;
-        public readonly bool Right = right;
-        public readonly bool Middle = middle;
+        public readonly PointerButton Button = button;
         public readonly bool Still = still;
         public readonly Pixel Start = start;
         public readonly Pixel End = end;

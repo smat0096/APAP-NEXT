@@ -29,7 +29,7 @@ public sealed partial class FarmEngine : IDisposable
     private readonly FarmKeys _keys;
     private readonly ActionScript _script = new();
     private readonly FarmSteering _steering;
-    private readonly YawCalibration _pixels;
+    private readonly TurnCalibration _calibration;
     private int _turnDx;
     private double _turnFrom, _loggedPpd;
     private long _turnLastAt;
@@ -92,7 +92,7 @@ public sealed partial class FarmEngine : IDisposable
     public FarmEngine(GameSession game, Settings bindings, IReadOnlyList<FarmWaypoint> points, WorldPoint? start,
         Waypoint? departure = null)
     {
-        if (points.Count < 2) throw new DataError("farm.lineTooShort");
+        if (points.Count < 2) throw new DataError("farmShiny.lineTooShort");
         _game = game;
         _vision = new FarmVision(game.Settings.GameLocale);
         _bindings = bindings;
@@ -100,8 +100,9 @@ public sealed partial class FarmEngine : IDisposable
         _settings = new FarmSettings();
         _keys = new FarmKeys(bindings.Bindings);
         _steering = new FarmSteering(_settings);
-        // Farm lines are short and come one after another: each one starts from what the last one learned.
-        _pixels = new YawCalibration(bindings.TurnPixelsPerDegree, keepLearned: true);
+        // The estimate is the one the host keeps for this game and input channel. Every line, and the patrol
+        // before it, learn into the same one, and the next launch starts from it.
+        _calibration = game.Calibration;
         _points = [.. points];
         _lastHeight = _points[1].HeightM;
         _position = new Positioning(game);
@@ -203,7 +204,7 @@ public sealed partial class FarmEngine : IDisposable
             if (rise >= 18 && rise / Math.Max(18, reach) >= 0.35)
             {
                 // A steep step of 18 m or more is climbed on the spot before the line goes on.
-                run.Status("farm.climb");
+                run.Status("farmShiny.climb");
                 var climb = FarmPath.PlanClimb(_settings, planned, high, 0.35, reach);
                 _cruiseClimbMs = Math.Max(_cruiseClimbMs, (int)Math.Round(climb.CruiseS * 1000));
                 _plannedPeak = high;
@@ -222,7 +223,7 @@ public sealed partial class FarmEngine : IDisposable
         // Four frames without the flight keys mean the mount is gone: continue on the ground.
         if (_airborne && !_flying && ++_notFlyingStreak >= 4)
         {
-            run.Log.Add("farm.mountLost");
+            run.Log.Add("farmShiny.mountLost");
             FirstSlot(now, 0);
             _airborne = false;
             _cruiseClimbMs = 0;
@@ -255,7 +256,7 @@ public sealed partial class FarmEngine : IDisposable
             if (aggro || early)
             {
                 _earlyStreak = _aggroStreak = 0;
-                run.Status(aggro ? "farm.aggro" : "farm.engage");
+                run.Status(aggro ? "farmShiny.aggro" : "farmShiny.engage");
                 if (_airborne) StartLand(run, now, Next.FightOnTheWay, engage, zone);
                 else StartFight(run, now, zone >= 0 ? _points[zone].Position : _here, engage, true);
                 return FarmStep.Running;
@@ -269,17 +270,17 @@ public sealed partial class FarmEngine : IDisposable
         {
             if (!uncleared)
             {
-                if (transit) run.Status("farm.pass");
+                if (transit) run.Status("farmShiny.pass");
                 return Advance(run, now);
             }
             if (_airborne)
             {
-                run.Status("farm.landing");
+                run.Status("farmShiny.landing");
                 StartLand(run, now, Next.FightHere, null, _index);
             }
             else
             {
-                run.Status("farm.spot");
+                run.Status("farmShiny.spot");
                 StartFight(run, now, target, null, false);
             }
             return FarmStep.Running;
@@ -288,8 +289,8 @@ public sealed partial class FarmEngine : IDisposable
         if (now - _pointStartedAt > timeout * 1000)
         {
             if (uncleared) SpotsSkipped++;
-            run.Log.Add("farm.pointTimeout", $"{distance:F0}");
-            run.Status("farm.pointTimeout");
+            run.Log.Add("farmShiny.pointTimeout", $"{distance:F0}");
+            run.Status("farmShiny.pointTimeout");
             return Advance(run, now, false);
         }
 
@@ -302,7 +303,7 @@ public sealed partial class FarmEngine : IDisposable
             else if (++_cameraLockStreak >= 4)
             {
                 _cameraLockStreak = 0;
-                run.Log.Add("farm.cameraLocked", _appliedDx.ToString());
+                run.Log.Add("farmShiny.cameraLocked", _appliedDx.ToString());
                 run.Send(new(InputKind.Press, "middle", 55));
                 _script.Wait(80);
                 return FarmStep.Running;
@@ -321,15 +322,15 @@ public sealed partial class FarmEngine : IDisposable
         // compared with the rotation the compass shows for them, once the camera has had time to follow.
         if (_turnDx != 0 && now - _turnLastAt >= 200)
         {
-            if (fused is { } turned && _pixels.Observe(_turnDx, Geometry.Turn(_turnFrom, turned)) &&
-                Math.Abs(_pixels.PixelsPerDegree - _loggedPpd) >= 0.5)
-                run.Log.Add("farm.yawCalibrated", (_loggedPpd = _pixels.PixelsPerDegree).ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+            if (fused is { } turned && _calibration.Observe(_turnDx, Geometry.Turn(_turnFrom, turned)) &&
+                Math.Abs(_calibration.PixelsPerDegree - _loggedPpd) >= 0.5)
+                run.Log.Add("farmShiny.yawCalibrated", (_loggedPpd = _calibration.PixelsPerDegree).ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
             _turnDx = 0;
         }
         _appliedDx = 0;
         if (fused is { } smooth)
         {
-            var command = _steering.Compute(_here, target, _smoother.Update(smooth), dt, _pixels.PixelsPerDegree);
+            var command = _steering.Compute(_here, target, _smoother.Update(smooth), dt, _calibration.PixelsPerDegree);
             yawError = command.YawErrorDeg;
             if (command.MouseDx != 0)
             {
@@ -379,7 +380,7 @@ public sealed partial class FarmEngine : IDisposable
             _descended = true;
             _keys.SetClimb(run, false);
             _cruiseClimbMs = 0;
-            run.Status("farm.approachDescend");
+            run.Status("farmShiny.approachDescend");
             run.Send(Hold("descend", (int)Math.Round(FarmPath.Descent(from - to) * 1000)));
             _lastTickAt = now;
             return FarmStep.Running;
@@ -390,7 +391,7 @@ public sealed partial class FarmEngine : IDisposable
             StartRecovery(run, now, severity, holdingForward);
             return FarmStep.Running;
         }
-        run.Status(_airborne ? "farm.fly" : "farm.run");
+        run.Status(_airborne ? "farmShiny.fly" : "farmShiny.run");
         return FarmStep.Running;
     }
 
@@ -400,13 +401,13 @@ public sealed partial class FarmEngine : IDisposable
         if (_lostStreak >= 12 && !_lostLogged)
         {
             _lostLogged = true;
-            run.Log.Add("farm.locationLost", _lostStreak.ToString());
+            run.Log.Add("farmShiny.locationLost", _lostStreak.ToString());
         }
         _keys.Stop(run);
         // Eight frames may clear by themselves; after that a short step forward brings the minimap back.
         if (_lostStreak >= 8)
         {
-            run.Status("farm.locationNudge");
+            run.Status("farmShiny.locationNudge");
             _script.Add(Hold("forward", 340), 340);
             _lostStreak = 0;
         }
@@ -430,7 +431,7 @@ public sealed partial class FarmEngine : IDisposable
         {
             run.Release();
             _keys.Forget();
-            run.Status("farm.lineDone");
+            run.Status("farmShiny.lineDone");
             return FarmStep.Done;
         }
         ResetPoint(now);
@@ -475,7 +476,7 @@ public sealed partial class FarmEngine : IDisposable
             _cruiseClimbMs = 0;
             _flightDashAt = now;
             int attempt = _stuck.ConsecutiveRecoveries;
-            run.Status(!holdingForward ? "farm.stuckTurn" : attempt <= 2 ? "farm.stuckFlight" : "farm.stuckFlightSide");
+            run.Status(!holdingForward ? "farmShiny.stuckTurn" : attempt <= 2 ? "farmShiny.stuckFlight" : "farmShiny.stuckFlightSide");
             // From the third blocked flight on the escape sidesteps, to the left on every second point of the line.
             // Point 0 is the start, so the line's points are the even indices here.
             var routine = holdingForward ? RecoveryLadder.Flight(attempt, _index % 2 == 0) : RecoveryLadder.TurnStall();
@@ -484,7 +485,7 @@ public sealed partial class FarmEngine : IDisposable
         }
         if (severity == StuckSeverity.Mild)
         {
-            run.Status("farm.stuckGround");
+            run.Status("farmShiny.stuckGround");
             _keys.Move(run, true, false);
             Play(RecoveryLadder.Ground(severity));
             return;
@@ -493,12 +494,12 @@ public sealed partial class FarmEngine : IDisposable
         if (!_landed)
         {
             // The jump did not get through: back off and take to the air instead.
-            run.Status("farm.stuckRemount");
+            run.Status("farmShiny.stuckRemount");
             _script.Add(Hold("backward", (int)(RecoveryLadder.MountRetryBackS * 1000)), (int)(RecoveryLadder.MountRetryBackS * 1000));
             _remount = true;
             return;
         }
-        run.Status("farm.stuckGroundHard");
+        run.Status("farmShiny.stuckGroundHard");
         _keys.Move(run, true, false);
         Play(RecoveryLadder.Ground(severity));
     }
@@ -521,7 +522,7 @@ public sealed partial class FarmEngine : IDisposable
         if (RecoveryLadder.SkipsWaypoint(_airborne, _severity, _stuck.ConsecutiveRecoveries))
         {
             SpotsSkipped++;
-            run.Log.Add("farm.stuckSkip", (_index + 1).ToString());
+            run.Log.Add("farmShiny.stuckSkip", (_index + 1).ToString());
             return Advance(run, now);
         }
         _stuck.RecoveryCompleted();

@@ -18,20 +18,137 @@ internal static partial class Program
 
     public static void Main()
     {
+        ConvertRoutes();
+        BossCamping();
+        var partyEvidence = new PartyEvidence();
+        Check(!PartyEvidence.Recovered(0,.20,.19), "revival needs health above threshold");
+        Check(PartyEvidence.Recovered(0,0,.201), "revival accepts third slot");
+        Check(partyEvidence.SuspectWipe(0,.02,0), "unknown roster empty");
+        Check(!partyEvidence.SuspectWipe(0,.08,0), "uncertain slot");
+        Check(!partyEvidence.SuspectWipe(.6,0,0), "solo roster");
+        Check(partyEvidence.SuspectWipe(.03,.08,0), "unconfirmed slot cannot establish survival");
+        Check(!partyEvidence.SuspectWipe(.6,0,.9), "nonadjacent duo");
+        Check(!partyEvidence.SuspectWipe(0,0,.031), "last surviving member");
+        Check(partyEvidence.SuspectWipe(0,0,.03), "duo wipe boundary");
+        Check(!partyEvidence.SuspectWipe(.5,.6,.7) && !partyEvidence.SuspectWipe(0,.04,0), "trio partial loss");
+        var reviewClock = new BossReviewClock();
+        reviewClock.Advance(500, true, false);
+        reviewClock.Advance(800, true, false);
+        reviewClock.Advance(900, false, false);
+        reviewClock.Advance(900, true, false);
+        Check(reviewClock.ClearMs == 800, "hidden HUD and recovery edges excluded");
+        reviewClock.Advance(799, true, false);
+        Check(!BossOutcome.MayReview(1,.02,true,true,false,reviewClock.ClearMs), "short visible time after animation");
+        reviewClock.Advance(1, true, false);
+        Check(reviewClock.ClearMs == 1600, "visible time resumes");
+        reviewClock.Advance(100, true, true);
+        Check(reviewClock.ClearMs == 0, "renewed combat resets review");
+        reviewClock.Advance(300, true, false);
+        reviewClock.Advance(1300, true, false);
+        reviewClock.Advance(300, true, false, locked: true);
+        Check(reviewClock.ClearMs == 0, "lock breaks clear interval");
+        reviewClock.Advance(200, true, false, combo: true);
+        reviewClock.Advance(200, true, false);
+        reviewClock.Advance(201, true, false);
+        reviewClock.Advance(1399, true, false);
+        Check(reviewClock.ClearMs == 0, "combo hold prevents counting flicker");
+        reviewClock.Advance(200, true, false);
+        Check(reviewClock.ClearMs == 200, "clear interval resumes after combo");
+        Check(!BossOutcome.MayReview(2,.7,true,true,false,3000), "high health loss requires checking lock");
+        Check(!BossOutcome.MayReview(2,.7,true,true,false,2999,true), "relock cannot bypass three seconds");
+        Check(BossOutcome.MayReview(2,.7,true,true,false,3000,true), "rechecked high health loss permits review");
+        Check(!BossOutcome.MayReview(2,null,true,true,false,3500,true), "relock never invents missing health");
+        Check(!BossOutcome.MayReview(2,.7,true,true,false,6800,true), "late recheck cannot qualify");
+        Check(!BossOutcome.MayReview(2,.7,true,true,true,3600,true), "combat cancels rechecked candidate");
+        Check(Geometry.TurnPixels(Geometry.Turn(10,350),3.2) == -64, "turn toward boss across north");
+        CheckTurnLearning();
+        Check(Geometry.TurnPixels(170,5) == 460, "limit turn before next observation");
+        Check(BossOutcome.MayReview(1,.02,true,true,false,1600), "terminal HP permits review");
+        Check(BossOutcome.MayReview(1,.25,true,true,false,1600), "last bar quarter boundary");
+        Check(!BossOutcome.MayReview(1,.251,true,true,false,1600), "higher health needs separate verification");
+        Check(!BossOutcome.MayReview(1,.02,true,true,false,5401), "lost observation timeout");
+        Check(!BossOutcome.MayReview(2,.01,true,true,false,2000), "multi-bar transition excluded");
+        Check(!BossOutcome.MayReview(0,null,true,true,false,2000), "unknown health excluded");
+        Check(!BossOutcome.MayReview(1,.02,true,false,false,2000), "interrupted evidence excluded");
+        Check(!BossOutcome.MayReview(1,.02,true,true,true,2000), "ongoing fight excluded");
+        Check(!BossOutcome.MayReview(0,.01,true,true,false,100), "brief loss excluded");
+        Check(!BossOutcome.MayReview(0,.01,false,true,false,1600), "no engagement excluded");
+        Check(!BossOutcome.MayReview(1,.5,true,true,false,1800), "ordinary disengagement excluded");
+        var station = new FarmStation(30, 12, 24);
+        WorldPoint centerSite = new(100, 100);
+        WorldPoint farSite = new(180, 100);
+        WorldPoint nearSite = new(135, 100);
+        Check(station.ResolveBoss(centerSite, [farSite, nearSite]) == nearSite, "auto includes boundary");
+        Check(station.ResolveBoss(centerSite, [farSite]) == null, "auto ignores remote boss");
+        Check((station with { Mode = "normal" }).ResolveBoss(centerSite, [centerSite]) == null, "ordinary bypasses boss");
+        var wideAuto = station with { Soft = 65, Hard = 0 };
+        Check(wideAuto.ResolveBoss(centerSite, [farSite]) == farSite, "auto expands with radius");
+        Check(wideAuto.ResolveBoss(centerSite, [new(181,100)]) == null, "auto ignores beyond radius plus 15");
+        var forcedSite = station with { Mode = "boss" };
+        Check(forcedSite.ResolveBoss(centerSite, []) == null, "empty catalog cannot bind");
+        Check(forcedSite.ResolveBoss(centerSite, [farSite]) == farSite, "forced includes 80m boundary");
+        Check(forcedSite.ResolveBoss(centerSite, [new(181,100)]) == null, "forced rejects remote site");
+        Check(forcedSite.ResolveBoss(centerSite, [farSite,nearSite]) == nearSite, "closest wins");
+        Check((forcedSite with { Soft = 70, Hard = 0 }).ResolveBoss(centerSite, [new(205,100)]) != null, "large radius");
         TextAndPacks();
+        var remaining = new FlowRule("a", "remainingTime", "gt", "3600");
+        var fields = new Dictionary<string, OutputField[]> { ["a"] = [OutputField.Remaining, OutputField.Visit] };
+        remaining.Validate(fields);
+        Check(remaining.Matches(3601, default) && !remaining.Matches(3600, default), "duration threshold");
+        var otherwise = remaining with { Otherwise = true };
+        Check(otherwise.Matches(0, default) && !otherwise.Matches(null, default), "missing is not zero");
+        Check((otherwise with { Op = "exists" }).Matches(null, default), "missing branch");
+        var deadline = new FlowRule("a", "nextVisitTime", "after", "");
+        deadline.Validate(fields);
+        Check(deadline.Matches(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch), "deadline inclusive");
+        try { (deadline with { Op = "bind" }).Validate(fields, "seconds"); Check(false, "instant mismatch"); }
+        catch (DataError error) { Check(error.Key == "wf.invalidVariable", "instant cannot bind seconds"); }
+        Check(!OutputField.Remaining.Accepts("123") && OutputField.Remaining.Accepts(0), "no implicit conversion");
+        var env = new Dictionary<string, Dictionary<string, object>>
+        {
+            ["a"] = new() { ["remainingTime"] = 4000, ["count"] = 3, ["completed"] = true }
+        };
+        var no = new FlowRule("a", "count", "lt", "1");
+        var unknownRule = new FlowRule("a", "nextVisitTime", "after", "");
+        Check(FlowBranch.Evaluate([remaining, no], env, default) == false, "and false");
+        Check(FlowBranch.Evaluate([remaining, no with { Or = true }, no], env, default) == true, "AND before OR");
+        Check(FlowBranch.Evaluate([no, unknownRule with { Or = true }], env, default) == null, "unknown skips both branches");
+        Check(FlowBranch.Evaluate([unknownRule, no], env, default) == false, "unknown and false");
+        var decisions = new Dictionary<string, bool?>();
+        var branch = new FlowBranch("outer", false, [remaining]);
+        var alternateBranch = branch with { Else = true };
+        Check(branch.Selected(decisions, env, default), "select If");
+        env["a"]["remainingTime"] = 10;
+        Check(!alternateBranch.Selected(decisions, env, default), "Else reuses If decision");
+        decisions.Clear();
+        Check(alternateBranch.Selected(decisions, env, default), "fresh decision next round");
+        var inner = new FlowBranch("inner", false, [unknownRule]);
+        Check(!inner.Selected(decisions, env, default) && !(inner with { Else = true }).Selected(decisions, env, default),
+            "unknown excludes both inner paths");
+        var multi = new FlowStep("b", 1, 1, 0, false, 0, false, Bindings: new()
+        {
+            ["rounds"] = new("a", "count", "bind", ""),
+            ["quantity"] = new("a", "count", "bind", ""),
+            ["high"] = new("a", "completed", "bind", "")
+        });
+        var originalMill = new Job("mill");
+        Job[] originalJobs = [originalMill];
+        var bound = multi.Resolve(originalJobs, 0, env).Jobs[0];
+        Check(bound is { Rounds: 3, Quantity: 3, PreferHighQuality: true } && originalJobs[0] == originalMill,
+            "bindings compose without mutating the plan");
         var sequence = new Workflow("plan", "test", "08:15", [
             new(2, 10, [new("a", 2, 2, 3, true, 0, false), new("b", 0, 1, 2, false, 10, false)]),
             new(1, 0, [new("c", 1, 1, 0, false, 0, false)])], 30);
         Check(sequence.Validate(3) == 8, "count repeated steps plus shutdown");
         Check(sequence.Passes().Select(p => p.Index).SequenceEqual([0, 0, 2, 0, 0, 2, 2]), "reuse prepared route ranges");
         Check(sequence.Passes().Select(p => p.Gap).SequenceEqual([3, 3, 12, 3, 3, 2, 0]), "gap between passes");
-        var fromFirst = new Workflow("plan", "test", "", [new(3, 10,
+        var looped = new Workflow("plan", "test", "", [new(3, 10,
             [new("a", 1, 1, 0, false, 0, false), new("b", 0, 1, 0, false, 5, false)])], 0);
-        Check(fromFirst.Validate(1) == 6, "rounds of a loop do not add passes");
-        Check(fromFirst.Passes().Select(p => p.Group).SequenceEqual([0, 0, 0, 0, 0, 0]), "every pass knows its group");
-        Check(fromFirst.Passes().Select(p => p.Ends).SequenceEqual([false, true, false, true, false, true]) &&
-            fromFirst.Passes().Select(p => p.Gap).SequenceEqual([0, 10, 0, 10, 0, 0]), "round ends and gaps are reported separately");
-        Check(sequence.Passes().Select(p => p.Group).SequenceEqual([0, 0, 0, 0, 0, 0, 1]), "every pass of every group knows its group");
+        Check(looped.Validate(1) == 6, "rounds of a loop do not add passes");
+        Check(looped.Passes().Select(p => p.First).SequenceEqual([true, false, true, false, true, false]), "every round starts with its first pass");
+        Check(looped.Passes().Select(p => p.Ends).SequenceEqual([false, true, false, true, false, true]) &&
+            looped.Passes().Select(p => p.Gap).SequenceEqual([0, 10, 0, 10, 0, 0]), "round ends and gaps are reported separately");
+        Check(sequence.Passes().Select(p => p.Round).SequenceEqual([1, 1, 1, 2, 2, 2, 1]), "every pass knows the round it belongs to");
         Check(sequence.NextStart(new(2026, 12, 31, 10, 0, 0)) == new DateTime(2027, 1, 1, 8, 15, 0), "schedule tomorrow");
         Check(sequence.NextStart(new(2026, 12, 31, 8, 0, 0)) == new DateTime(2026, 12, 31, 8, 15, 0), "schedule today");
         try { sequence.Validate(2); Check(false, "reject short queue"); }
@@ -105,6 +222,7 @@ internal static partial class Program
         Check(!Route.LevelFlightLeg(air, air with { Kind = WaypointKind.Land }, 0), "no landing from time alone");
         TimedFlight(takeoff, air);
         Routing();
+        NavMesh();
         DiscoveryGroups();
         BossStart();
         KiboAssociations(new());
@@ -119,13 +237,15 @@ internal static partial class Program
         var points = new[] { takeoff with { AltitudeSeconds = 2.5 }, air with
             { Kind = WaypointKind.Pass, AltitudeMode = AltitudeMode.Smooth, AltitudeSeconds = -1 }, air with { X = 2, Y = 4 } };
         var sample = new Route("a", "flight", atlas.Id, "1", 1, points, Flight: true).Checked(atlas);
-        Check(sample.Purpose == RoutePurpose.Patrol && RoutePurpose.Accepts(sample, "patrol") && !RoutePurpose.Accepts(sample, "farm"),
-            "a line that states no purpose is a patrol line and runs with the patrol only");
-        var farmLine = sample with { Purpose = RoutePurpose.Farm };
-        Check(RoutePurpose.Accepts(farmLine, "farm") && !RoutePurpose.Accepts(farmLine, "patrol") && !RoutePurpose.Accepts(farmLine, "rewards"),
-            "a farm line runs with the farm task only");
+        Check(sample.Purpose == RoutePurpose.Patrol && RoutePurpose.Accepts(sample, "patrol") && RoutePurpose.Accepts(sample, "farm") &&
+            !RoutePurpose.Accepts(sample, "farm_shiny"),
+            "a line that states no purpose runs with the patrol and the farm task, and not with the farm batch");
+        var farmLine = sample with { Purpose = RoutePurpose.FarmShiny };
+        Check(RoutePurpose.Accepts(farmLine, "farm_shiny") && !RoutePurpose.Accepts(farmLine, "patrol") &&
+            !RoutePurpose.Accepts(farmLine, "farm") && !RoutePurpose.Accepts(farmLine, "rewards"),
+            "a line of the farm batch runs with the farm batch only");
         foreach (var (line, what) in new[] { ((sample with { Purpose = "egg" }), "an unknown purpose"),
-            ((new Route("b", "walk", atlas.Id, "1", 1, points, Purpose: RoutePurpose.Farm)), "a farm line that is not flown") })
+            ((new Route("b", "walk", atlas.Id, "1", 1, points, Purpose: RoutePurpose.FarmShiny)), "a batch line that is not flown") })
         {
             bool refused = false;
             try { line.Checked(atlas); } catch (DataError ex) when (ex.Key == "route.purpose") { refused = true; }
@@ -236,6 +356,23 @@ internal static partial class Program
         var straight = route with { Points = [new(5,5),new(15,5,WaypointKind.Pass),new(30,5)] };
         Check(straight.CanContinueMoving(1), "continuous pass segment");
         Check(!straight.CanContinueMoving(0) && !straight.CanContinueMoving(2), "endpoint brakes");
+        var flight = route with { Flight = true, Points = [
+            new(5, 50, WaypointKind.Takeoff), new(15, 50, WaypointKind.Pass, Travel: Travel.Air),
+            new(30, 50, WaypointKind.Stop, Travel: Travel.Air)] };
+        var airPlanner = new GroundPlanner(atlas, flight);
+        bool Rejoin(Waypoint middle, Waypoint end) => airPlanner.CanRejoinFlight(
+            flight with { Points = [flight.Points[0], middle, end] }, 1, new(10,50));
+        var via = flight.Points[1];
+        var end = flight.Points[2];
+        Check(Rejoin(via, end), "blocked pass can rejoin directly before the next stop");
+        Check(!Rejoin(via with { Kind = WaypointKind.Stop }, end), "cannot bypass a stop");
+        Check(!Rejoin(via with { AltitudeMode = AltitudeMode.Smooth, AltitudeSeconds = 1 }, end),
+            "cannot bypass even a smooth ascent");
+        Check(!Rejoin(via, end with { Layer = 1 }), "cannot rejoin across layers");
+        Check(!Rejoin(via, end with { X = 15, Y = 60 }), "do not cut a corner");
+        Check(!Rejoin(via, end with { X = 90 }), "bypass respects fences");
+        Check(!airPlanner.CanRejoinFlight(flight, 1, new(10, 80)), "unrelated parallel track");
+        Check(!airPlanner.CanRejoinFlight(flight, 2, new(20, 50)), "cannot bypass last point");
         var bend = straight with { Points = [new(5,5),new(15,5,WaypointKind.Pass),new(15,15)] };
         Check(!bend.CanContinueMoving(1), "reorient before sharp bend");
         var transfer = straight with { Points = [new(5,5),new(15,5,WaypointKind.Pass),new(25,5,Teleport:new(8,8))] };

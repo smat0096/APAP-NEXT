@@ -1,3 +1,4 @@
+import { heightAt, type Relief } from './map/relief'
 import labels from './zh-CN.json'
 import engine from './engine-zh.json'
 import type { Discovery, Point } from './model'
@@ -8,8 +9,14 @@ export function t(key: string, params?: Record<string, string | number>, fallbac
   const text = Object.hasOwn(words, key) ? words[key] : words[fallback]
   return params ? text.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? '')) : text
 }
-export function discoveryDetail({ detail, counts, source }: Discovery) {
-  if (source.startsWith('farm:')) return t('kibo.farmSource') + ' · ' + t(detail)
+export function discoveryDetail({ detail, counts, encounter, unlocated, source }: Discovery) {
+  if (encounter) {
+    const goal = Number(detail.split('|')[1])
+    return (Number.isInteger(goal) && goal >= 0 ? t('task.pointNumber', { n: goal + 1 }) + ' · ' : '') +
+      t(unlocated ? 'find.encounterUnknown' : 'find.encounterPose')
+  }
+  // A mark of the farm batch says where it came from and on which channel the kibo was seen.
+  if (source.startsWith('farm_shiny:')) return t('kibo.farmSource') + ' · ' + t(detail)
   if (!counts) return detail
   const text = t(counts.key, { mini: counts.mini, world: counts.world })
   return counts.reviewed ? t('discovery.reviewed', { text }) : text
@@ -20,8 +27,11 @@ export function message(reason: unknown) {
 export function mapName(id?: string) {
   return id ? t('atlas.' + id) : t('common.empty')
 }
-export function pointLabel(point?: Point | null) {
-  return point ? t('unit.point', { x: point.x.toFixed(1), y: point.y.toFixed(1) }) : t('common.empty')
+export function pointLabel(point?: Point | null, relief?: Relief) {
+  if (!point) return t('common.empty')
+  const xy = t('unit.point', { x: point.x.toFixed(1), y: point.y.toFixed(1) })
+  const z = heightAt(point, relief)
+  return z == null ? xy : xy + ' ' + z.toFixed(1)
 }
 export function metric(meters: number) {
   return meters < 1000 ? t('unit.m', { n: meters.toFixed(1) }) : t('unit.km', { n: (meters / 1000).toFixed(2) })

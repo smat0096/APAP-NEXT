@@ -23,6 +23,7 @@ public sealed class GameLibrary
     private readonly string _locale;
     private readonly Version _version;
     private readonly Dictionary<string, (Route Route, RouteSource Source, string Path, string Hash)> _library = [];
+    private readonly Dictionary<string, NavMeshPack?> _navMeshes = [];
     private string AtlasConfig => Path.Combine(_atlasDirectory, "active.json");
     private sealed record LocalAtlas(AtlasInfo Data, string Image, string? PreferredRoute = null);
 
@@ -63,7 +64,7 @@ public sealed class GameLibrary
         Reload();
     }
 
-    public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath);
+    public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath, NavMeshFor(Atlas.Id));
 
     // Read-only lookup for queued jobs. Switching the editor never changes a running job's imagery.
     public GameAssets AssetsFor(string id)
@@ -72,12 +73,26 @@ public sealed class GameLibrary
         if (id == Atlas.Id) return Assets();
         var dir = Path.Combine(_home, "maps", id);
         var path = Path.Combine(dir, "active.json");
-        if (!File.Exists(path)) return Assets() with { Atlas = new(Id:id), MapPath = null };
+        if (!File.Exists(path)) return Assets() with { Atlas = new(Id:id), MapPath = null, NavMesh = NavMeshFor(id) };
         var local = JsonFile.Read<LocalAtlas>(path);
         if (local.Data?.Id != id) throw new DataError("atlas.invalid");
         var image = PackFiles.ValidName(local.Image) ? Path.Combine(dir, local.Image) : null;
         if (!File.Exists(image)) image = null;
-        return Assets() with { Atlas = ValidateAtlas(local.Data) with { HasImage = image != null }, MapPath = image };
+        return Assets() with { Atlas = ValidateAtlas(local.Data) with { HasImage = image != null }, MapPath = image, NavMesh = NavMeshFor(id) };
+    }
+
+    public NavMeshPack? NavMeshFor(string id)
+    {
+        if (!Supported(id)) return null;
+        if (_navMeshes.TryGetValue(id, out var cached)) return cached;
+        NavMeshPack? loaded = null;
+        try { loaded = NavMeshPack.TryLoadForMap(_home, id); }
+        catch (Exception e) when (e is DataError or IOException or UnauthorizedAccessException)
+        {
+            _log.Add("nav.meshInvalid", id);
+        }
+        _navMeshes[id] = loaded;
+        return loaded;
     }
 
     public AtlasInfo[] Atlases() => new[] { "sprout-valley", "felis" }.Select(id =>
@@ -178,6 +193,7 @@ public sealed class GameLibrary
 
     public void Reload()
     {
+        _navMeshes.Clear();
         PreferredRoute = null;
         Atlas = new(Id: _localMap);
         MapPath = null;
@@ -275,6 +291,21 @@ public sealed class GameLibrary
             }
         }
     }
+
+    private sealed record ReliefNodes(KiboSite[] Teleports);
+
+    public List<ConvertedLine> ConvertRoutes(string source, string fallbackMap, CancellationToken cancel = default) =>
+        RouteConversion.Read(source, fallbackMap, id =>
+        {
+            var atlas = AssetsFor(id).Atlas;
+            var origins = _library.Values.Where(v => v.Source == RouteSource.Builtin && v.Route.MapId == id &&
+                    v.Route.MapVersion == atlas.Version && v.Route.ClientLocale == _locale)
+                .Select(v => v.Route.Points[0]).Where(p => p.BossName != null && p.Teleport.HasValue).ToArray();
+            string path = Path.Combine(_content, "kibo", "v1", $"relief-{id}.json");
+            var nodes = File.Exists(path) ? JsonFile.Read<ReliefNodes>(path).Teleports : [];
+            return new(atlas, origins, nodes.Where(n => n.Teleportable)
+                .Select(n => new WorldPoint(n.X * atlas.MetersPerPixel, n.Y * atlas.MetersPerPixel)).ToArray());
+        }, cancel);
 
     public RouteSummary[] Routes() => _library.Values.OrderBy(x => x.Route.Name)
         .Select(x => new RouteSummary(x.Route.Id, x.Route.Name, x.Route.Revision, x.Source, x.Route.Points.Length,
@@ -391,22 +422,37 @@ public sealed class GameLibrary
         var bytes = File.ReadAllBytes(path);
         using var image = Cv2.ImDecode(bytes, ImreadModes.Color);
         if (image.Empty() || image.Width > 32768 || image.Height > 32768) throw new DataError("atlas.invalid");
+        return StoreImage(_localMap, bytes, image, metersPerPixel, version);
+    }
+
+    public void InstallDownload(string id, byte[] png)
+    {
+        if (!Supported(id)) throw new DataError("atlas.invalid");
+        if (Workshop.Active("map").Any()) throw new DataError("atlas.workshop");
+        var defaults = new AtlasInfo(Id: id);
+        StoreImage(id, png, null, defaults.MetersPerPixel, defaults.Version);
+    }
+
+    private AtlasInfo StoreImage(string id, byte[] bytes, Mat? image, double metersPerPixel, string version)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(_home, "maps", id)).FullName;
         string imageName = Convert.ToHexStringLower(SHA256.HashData(bytes)) + ".png";
-        string destination = Path.Combine(_atlasDirectory, imageName);
-        if (!File.Exists(destination))
+        string destination = Path.Combine(directory, imageName);
+        if (image == null || !File.Exists(destination))
         {
             string temp = destination + "." + Guid.NewGuid().ToString("N");
             try
             {
-                if (bytes.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+                if (image == null || bytes.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
                     File.WriteAllBytes(temp, bytes);
                 else File.WriteAllBytes(temp, image.ToBytes(".png"));
-                File.Move(temp, destination);
+                File.Move(temp, destination, true);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
-        return SaveAtlas(new(Id: _localMap, Width: image.Width, Height: image.Height, HasImage: true),
-            imageName, metersPerPixel, version);
+        var info = new AtlasInfo(Id: id, HasImage: true);
+        if (image != null) info = info with { Width = image.Width, Height = image.Height };
+        return SaveAtlas(info, imageName, metersPerPixel, version);
     }
 
     public AtlasInfo Calibrate(double metersPerPixel, string version)
@@ -421,6 +467,13 @@ public sealed class GameLibrary
             throw new DataError("atlas.invalid");
         var info = atlas with { Version = version.Trim(), MetersPerPixel = Math.Clamp(metersPerPixel, .001, 100),
             Revision = Guid.NewGuid().ToString("N") };
+        if (info.Id != _localMap)
+        {
+            var config = Path.Combine(_home, "maps", info.Id, "active.json");
+            var preferred = File.Exists(config) ? JsonFile.Read<LocalAtlas>(config).PreferredRoute : null;
+            JsonFile.Save(config, new LocalAtlas(info, filename, preferred));
+            return info;
+        }
         JsonFile.Save(AtlasConfig, new LocalAtlas(info, filename, PreferredRoute));
         MapPath = string.IsNullOrEmpty(filename) ? null : Path.Combine(_atlasDirectory, filename);
         Atlas = info;

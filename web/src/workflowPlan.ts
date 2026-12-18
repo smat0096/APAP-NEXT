@@ -1,12 +1,32 @@
 import type { Job, Snapshot, Summary } from './model'
 
-// Where a sub-task takes its loop from: its own settings, or the workflow's.
-export type LoopSource = 'task' | 'workflow'
-// The farm page keeps its own lines and its own loop. Neither is shared with the patrol page.
-export type FarmLoop = { rounds: number; multi: boolean; cooldownMin: number }
+export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'mill', 'hatch', 'shutdown'] as const
+export type Kind = typeof kinds[number]
+export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
+export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
+  routeId: string; round: number; repeat: number; jobRound: number; retry: number; startedAt: string; outputs: Record<string, unknown> }
+export type Report = { succeeded: number; failed: number; retries: number; excluded: number; cancelled: number
+  recent?: ModuleLog[] }
+export const utilityKinds = ['mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
+export type Row = {
+  bindings?: Record<string, Rule>; rules?: Rule[]; alternate?: Row[]
+  binding?: Rule; target?: string; when?: Rule
+  smart?: boolean; soft?: number; hard?: number; collect?: boolean; farmRoutes?: string[]; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
+  deathRetryCount?: number
+  id: string; kind: Kind; enabled: boolean; repeats: number; gap: number; skip: boolean
+  seconds: number; map?: string; route: string; rounds: number; confirm: boolean; resume: boolean; body: Row[]
+  recipes: number[]; high: boolean; quantity: number; rescan: boolean
+  /** Only for a sub-task that has a loop of its own. Where its loop comes from; its own by default. */
+  loopSource?: LoopSource
+}
+export type Plan = { id: string; name: string; rows: Row[] }
+export type Library = { plans: Plan[]; selected: string }
+// The farm batch keeps its own lines and its own loop, apart from the patrol page and apart from the farm task.
 /** Where a sub-task takes its loop from: its own settings, or the workflow's. */
-export const farmRoutesKey = 'farm.routes.v1'
-export const farmLoopKey = 'farm.loop.v1'
+export type LoopSource = 'task' | 'workflow'
+export type FarmLoop = { rounds: number; multi: boolean; cooldownMin: number }
+export const farmShinyRoutesKey = 'farmShiny.routes.v1'
+export const farmShinyLoopKey = 'farmShiny.loop.v1'
 export const defaultFarmLoop: FarmLoop = { rounds: 1, multi: false, cooldownMin: 10 }
 export const farmLoopLimits = {
   rounds: { min: 1, max: 999 },
@@ -35,7 +55,7 @@ export function readFarmLoop(text: string | null): FarmLoop {
 }
 
 /**
- * The loop a farm task runs with. On its own settings it is the rounds of the farm page, and the refresh
+ * The loop the farm batch runs with. On its own settings it is the rounds of its page, and the refresh
  * cooldown between rounds when the lines are looped across. On the workflow's settings the task has no
  * loop of its own: one round, and the workflow repeats it.
  */
@@ -44,7 +64,7 @@ export function farmJobLoop(loop: FarmLoop, source: LoopSource): { rounds: numbe
   return { rounds: loop.rounds, intervalSec: loop.multi ? Math.round(loop.cooldownMin * 60) : 0 }
 }
 
-/** The farm task: the checked lines, one batch for each map that has checked lines. */
+/** The farm batch: the lines checked on its page, one batch for each map that has checked lines. */
 export function farmJobs(lines: Summary[], loop: FarmLoop, mapId?: string, source: LoopSource = 'task'): Job[] {
   const byMap = new Map<string, string[]>()
   for (const line of lines)
@@ -52,38 +72,52 @@ export function farmJobs(lines: Summary[], loop: FarmLoop, mapId?: string, sourc
   const { rounds, intervalSec } = farmJobLoop(loop, source)
   const jobs: Job[] = []
   for (const [, named] of byMap) {
-    const job: Job = { plugin: 'farm', routeId: '', lines: named, rounds, resume: false, category: 'daily' }
+    const job: Job = { plugin: 'farm_shiny', routeId: '', lines: named, rounds, resume: false, category: 'daily' }
     jobs.push(intervalSec > 0 ? { ...job, intervalSec } : job)
   }
   return jobs
 }
 
-export const kinds = ['patrol', 'farm', 'loop', 'wait', 'daily', 'mail', 'mill', 'hatch', 'shutdown'] as const
-export type Kind = typeof kinds[number]
-export type Row = {
-  id: string; kind: Kind; enabled: boolean; repeats: number; gap: number; skip: boolean
-  seconds: number; map?: string; route: string; rounds: number; confirm: boolean; resume: boolean; body: Row[]
-  recipes: number[]; high: boolean; quantity: number; rescan: boolean
-  /** Only for a sub-task that has a loop of its own. Where its loop comes from; its own by default. */
-  loopSource?: LoopSource
-}
-export type Plan = { id: string; name: string; rows: Row[] }
-export type Library = { plans: Plan[]; selected: string }
-type Step = Pick<Row, 'id' | 'repeats' | 'gap' | 'skip' | 'seconds' | 'confirm'> & { count: number }
-export type Schedule = { plan: string; name: string; clock: string; shutdown: number;
-  groups: { rounds: number; gap: number; steps: Step[] }[] }
+type Branch = { id: string; else: boolean; rules: Rule[] }
+type Step = Pick<Row, 'bindings' | 'rules' | 'binding' | 'when' | 'target' | 'id' | 'repeats' | 'gap' | 'skip' | 'seconds' | 'confirm'> & { count: number; path?: Branch[] }
+export type Schedule = { plan: string; name: string; clock: string; shutdown: number; groups: { rounds: number; gap: number; steps: Step[] }[] }
 export type FlowProgress = {
   id: string; plan: string; name: string; started: string; step: string; round: number; repeat: number
-  done: number; total: number; skipped: number; left: number; phase: string
+  finished?: string; report?: Report; done: number; total: number; skipped: number; left: number; phase: string
 }
 export type RecordLine = Pick<Snapshot, 'state' | 'status'> & FlowProgress
 export function row(kind: Kind): Row {
-  return { id: crypto.randomUUID(), kind, enabled: kind !== 'shutdown', repeats: kind === 'loop' ? 2 : 1,
-    gap: 0, skip: false, seconds: kind === 'shutdown' ? 30 : 10, route: '', rounds: ['mill', 'hatch', 'daily', 'mail'].includes(kind) ? 1 : 0, confirm: false,
+  return { id: crypto.randomUUID(), kind, ...(kind === 'farm' ? {smart:true, collect:false} : {}), enabled: kind !== 'shutdown', repeats: kind === 'loop' ? 2 : 1,
+    gap: 0, skip: false, seconds: kind === 'shutdown' ? 30 : kind === 'farm' ? 90 : 10, route: '', rounds: kind === 'farm' || utilityKinds.some(k => k === kind) ? 1 : 0, confirm: false,
     resume: false, body: [], recipes: [1, 2, 3, 4, 5, 6], high: false, quantity: 0, rescan: false }
 }
 export function copy(r: Row): Row {
-  return { ...r, id: crypto.randomUUID(), body: r.body.map(copy), enabled: r.enabled && r.kind !== 'shutdown' }
+  return copyRows([r])[0]
+}
+export function flatten(rows: Row[], enabledOnly = false): Row[] {
+  return rows.flatMap(r => enabledOnly && !r.enabled ? [] :
+    [r, ...flatten(r.body, enabledOnly), ...flatten(r.alternate ?? [], enabledOnly)])
+}
+export function copyRows(rows: Row[]) {
+  const ids = new Map(flatten(rows).map(r => [r.id, crypto.randomUUID()]))
+  const remap = (rule: Rule) => ({ ...rule, source: ids.get(rule.source) ?? rule.source })
+  function clone(r: Row): Row {
+    return { ...r, id: ids.get(r.id)!, body: r.body.map(clone), enabled: r.enabled && r.kind !== 'shutdown',
+      ...(r.alternate && { alternate: r.alternate.map(clone) }),
+      ...(r.rules && { rules: r.rules.map(remap) }),
+      ...(r.bindings && { bindings: Object.fromEntries(Object.entries(r.bindings).map(([k,v]) => [k,remap(v)])) }),
+      ...(r.when && { when: remap(r.when) }), ...(r.binding && { binding: remap(r.binding) }) }
+  }
+  return rows.map(clone)
+}
+function ruleShape(r: Row) {
+  if (r.rules !== undefined && (!Array.isArray(r.rules) || !r.rules.length || r.rules.length > 32 || r.rules[0]?.or || r.when)) return false
+  if (r.bindings !== undefined && (!r.bindings || typeof r.bindings !== 'object' || Array.isArray(r.bindings) || r.binding ||
+      Object.values(r.bindings).some(v => v?.op !== 'bind'))) return false
+  if (r.kind === 'condition' && (r.when || r.binding || r.bindings)) return false
+  return (!r.binding || typeof r.target === 'string' && r.binding.op === 'bind') &&
+    [r.binding, r.when, ...r.rules ?? [], ...Object.values(r.bindings ?? {})].every(x => x === undefined || !!x && !['loop','shutdown'].includes(r.kind) &&
+      [x.source,x.field,x.op,x.value].every(s => typeof s === 'string') && (x.or === undefined || typeof x.or === 'boolean') && (x.otherwise === undefined || typeof x.otherwise === 'boolean'))
 }
 export function valid(data: Library): boolean {
   const ids = new Set<string>()
@@ -95,37 +129,79 @@ export function valid(data: Library): boolean {
   function range(n: number, min: number, max: number) {
     return Number.isInteger(n) && n >= min && n <= max
   }
-  function rows(list: Row[], child: boolean): boolean {
-    return Array.isArray(list) && list.every((r, i) => r && unique(r.id) && kinds.includes(r.kind) &&
+  function rows(list: Row[], depth: number, root = false): boolean {
+    return Array.isArray(list) && list.every((r, i) => r && unique(r.id) && ruleShape(r) && kinds.includes(r.kind) &&
+      (r.kind !== 'farm' || (
+        (r.smart === undefined || typeof r.smart === 'boolean') && (r.collect === undefined || typeof r.collect === 'boolean') &&
+        range(r.soft ?? 0,0,500) && range(r.hard ?? 0,0,500) && range(r.deathRetryCount ?? 0,0,2) &&
+        (r.axis === undefined || Array.isArray(r.axis) && r.axis.length > 0 && r.axis.length <= 32 &&
+          r.axis.every(k => ['attack','E','Q','R','1','2','3','4'].includes(k))) &&
+        (r.farmRoutes === undefined || Array.isArray(r.farmRoutes) && r.farmRoutes.length <= 256 &&
+          new Set(r.farmRoutes).size === r.farmRoutes.length && r.farmRoutes.every(id => typeof id === 'string' && id.trim())) &&
+        range(r.delay ?? 300,180,5000) && range(r.cooldown ?? 5,0,180) && range(r.dwell ?? 0,0,600))) &&
       [r.enabled, r.skip, r.confirm, r.resume, r.high, r.rescan].every(v => typeof v === 'boolean') &&
-      (r.map === undefined || typeof r.map === 'string') &&
-      (r.loopSource === undefined || r.loopSource === 'task' || r.loopSource === 'workflow') && typeof r.route === 'string' && range(r.repeats, 1, r.kind === 'loop' ? 999 : 99) &&
+      (r.loopSource === undefined || r.loopSource === 'task' || r.loopSource === 'workflow') &&
+      (r.map === undefined || typeof r.map === 'string') && typeof r.route === 'string' && range(r.repeats, 1, r.kind === 'loop' ? 999 : 99) &&
       range(r.gap, 0, 3600) && range(r.rounds, 0, 999) && range(r.quantity, 0, 99) &&
       Array.isArray(r.recipes) && r.recipes.length > 0 && r.recipes.every(n => range(n, 0, 6)) &&
-      new Set(r.recipes).size === r.recipes.length && range(r.seconds, 1, 86400) &&
-      (r.kind !== 'shutdown' || (!child && i === list.length - 1 && range(r.seconds, 15, 300))) &&
-      (r.kind === 'loop' ? !child && rows(r.body, true) : Array.isArray(r.body) && !r.body.length))
+      new Set(r.recipes).size === r.recipes.length && range(r.seconds, 1, r.kind === 'farm' ? 600 : 86400) &&
+      (r.kind !== 'shutdown' || (root && i === list.length - 1 && range(r.seconds, 15, 300))) &&
+      (r.kind === 'condition' ? depth < 8 && rows(r.body, depth+1) && rows(r.alternate ?? [], depth+1)
+        : r.alternate === undefined && (r.kind === 'loop' ? root && rows(r.body, 0) : Array.isArray(r.body) && !r.body.length)))
   }
-  return Array.isArray(data?.plans) && data.plans.every(p => p && unique(p.id) && typeof p.name === 'string' && p.name.trim() && rows(p.rows, false))
+  return Array.isArray(data?.plans) && data.plans.every(p => p && unique(p.id) && typeof p.name === 'string' && p.name.trim() && rows(p.rows, 0, true))
     && data.plans.some(p => p.id === data.selected)
 }
+export function branchDepth(list: Row[], target: string, depth = 0): number {
+  for (const r of list) {
+    const next = depth + Number(r.kind === 'condition')
+    if (r.id === target || 'else:'+r.id === target) return next
+    const found = branchDepth(r.body,target,next) || branchDepth(r.alternate ?? [],target,next)
+    if (found) return found
+  }
+  return 0
+}
 export function insert(list: Row[], item: Row, target = ''): Row[] {
-  if (target) return list.map(s => s.id === target && s.kind === 'loop' && !['shutdown','loop'].includes(item.kind)
-    ? { ...s, body: [...s.body, item] } : s)
+  if (target) return list.map(s => {
+    if (['shutdown','loop'].includes(item.kind)) return s
+    if (s.id === target && ['loop','condition'].includes(s.kind)) return { ...s, body: [...s.body,item] }
+    if (s.kind === 'condition' && target === 'else:'+s.id) return { ...s, alternate: [...s.alternate ?? [],item] }
+    return { ...s, body: insert(s.body,item,target), ...(s.alternate && { alternate: insert(s.alternate,item,target) }) }
+  })
   if (list.at(-1)?.kind !== 'shutdown') return [...list, item]
   return item.kind === 'shutdown' ? list : [...list.slice(0, -1), item, ...list.slice(-1)]
 }
-export function runnable(r: Row) {
-  return r.enabled && (r.kind !== 'loop' || r.body.some(child => child.enabled))
+export function runnable(r: Row): boolean {
+  return r.enabled && (!['loop','condition'].includes(r.kind) || r.body.some(runnable) || !!r.alternate?.some(runnable))
 }
 export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summary[] = [],
-  farm?: { lines: Summary[]; loop: FarmLoop }) {
+  farmShiny?: { lines: Summary[]; loop: FarmLoop }) {
+  const available = new Set<string>()
   const jobs: Job[] = []
   const workflow: Schedule = { plan: plan.id, name: plan.name, clock, shutdown: 0, groups: [] }
-  function step(r: Row): Step {
+  function step(r: Row, path: Branch[]): Step {
+    if ([r.binding,r.when,...r.rules ?? [],...Object.values(r.bindings ?? {})].some(rule => rule && !available.has(rule.source))) throw new Error('wf.invalidVariable')
+    if (r.kind !== 'wait') available.add(r.id)
     const first = jobs.length
     const base: Job = { plugin: 'rewards', routeId: '', category: 'daily', rounds: r.rounds || 1, resume: false }
     switch (r.kind) {
+      case 'farm': {
+        if (r.hard && (r.soft ?? 0) >= r.hard) throw new Error('farm.zoneError')
+        const selected = r.farmRoutes?.length ? r.farmRoutes : r.route ? [r.route] : patrol.map(job => job.routeId)
+        if (!selected.length) throw new Error('wf.noRoute')
+        jobs.push(...selected.map(routeId => ({ ...base, plugin: 'farm' as const, routeId, fightSeconds: r.seconds,
+          deathRetryCount:r.deathRetryCount,
+          smart:r.smart, soft:r.soft, hard:r.hard, collect:r.collect ?? (r.smart === undefined), axis: r.axis, delay: r.delay, cooldown: r.cooldown, dwell: r.dwell })))
+        break
+      }
+      case 'farm_shiny': {
+        // The farm batch is what its page has checked. It loops on its own settings unless the row says the
+        // workflow's loop is used: then it runs one round here and the workflow repeats it.
+        const batch = farmJobs(farmShiny?.lines ?? [], farmShiny?.loop ?? defaultFarmLoop, r.map, r.loopSource ?? 'task')
+        if (!batch.length) throw new Error('wf.noFarmShinyLines')
+        jobs.push(...batch)
+        break
+      }
       case 'patrol': {
         const list: Job[] = r.route ? [{ ...base, plugin: 'patrol', routeId: r.route, resume: r.resume }]
           : patrol.filter(j => !r.map || routes.some(s => s.id === j.routeId && s.mapId === r.map))
@@ -133,13 +209,6 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         jobs.push(...list.map(j => ({ ...j, rounds: r.rounds || j.rounds })))
         break
       }
-      case 'farm':
-        // The farm task is what the farm page has checked. It loops on its own settings unless the row
-        // says the workflow's loop is used, in which case it runs one round here and the workflow repeats it.
-        try { jobs.push(...farmJobs(farm?.lines ?? [], farm?.loop ?? defaultFarmLoop, r.map, r.loopSource ?? 'task')) }
-        catch { throw new Error('error.job') }
-        if (!jobs.length || jobs.length === first) throw new Error('wf.noFarmLines')
-        break
       case 'mail': case 'daily': jobs.push({ ...base, category: r.kind }); break
       case 'mill': jobs.push({ ...base, plugin: 'mill', recipe: r.recipes[0], recipes: r.recipes,
         quantity: r.quantity, preferHighQuality: r.high }); break
@@ -147,13 +216,28 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
       case 'wait': break
       default: throw new Error('error.job')
     }
-    return { id: r.id, count: jobs.length - first, repeats: r.repeats, gap: r.gap, skip: r.skip,
+    return { ...(path.length && { path }), ...(r.bindings && { bindings: r.bindings }), ...(r.rules && { rules: r.rules }),
+      ...(r.binding && { binding: r.binding, target: r.target }), ...(r.when && { when: r.when }), id: r.id, count: jobs.length - first, repeats: r.repeats, gap: r.gap, skip: r.skip,
       confirm: r.kind === 'patrol' && r.confirm, seconds: r.kind === 'wait' ? r.seconds : 0 }
+  }
+  function emit(list: Row[], path: Branch[] = []): Step[] {
+    return list.filter(runnable).flatMap(r => {
+      if (r.kind !== 'condition') return [step(r,path)]
+      if (!r.rules?.length || r.rules.some(rule => !available.has(rule.source))) throw new Error('wf.invalidVariable')
+      const branch = { id: r.id, rules: r.rules }
+      const before = new Set(available)
+      const yes = emit(r.body,[...path,{ ...branch, else: false }])
+      const added = [...available].filter(id => !before.has(id))
+      for (const id of added) available.delete(id)
+      const no = emit(r.alternate ?? [],[...path,{ ...branch, else: true }])
+      for (const id of added) available.add(id)
+      return [...yes,...no]
+    })
   }
   for (const r of plan.rows.filter(runnable)) {
     if (r.kind === 'shutdown') { workflow.shutdown = r.seconds; continue }
     const loop = r.kind === 'loop'
-    const steps = loop ? r.body.filter(c => c.enabled).map(step) : [step(r)]
+    const steps = emit(loop ? r.body : [r])
     workflow.groups.push({ rounds: loop ? r.repeats : 1, gap: loop ? r.gap : 0, steps })
   }
   if (!workflow.groups.length) throw new Error(workflow.shutdown ? 'wf.powerOnly' : 'wf.noTasks')
@@ -163,9 +247,11 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
 export function fromJob(job: Job): Row {
   const kind = job.plugin === 'rewards' ? job.category : job.plugin
   const item = row(kind)
-  return { ...item, enabled: !job.loop, route: job.routeId || '', rounds: job.rounds, resume: job.resume,
+  return { ...item, enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
+    deathRetryCount:job.deathRetryCount,
+    smart:job.smart, soft:job.soft, hard:job.hard, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: job.routeId || '', rounds: job.rounds, resume: job.resume,
     recipes: job.recipes ?? (job.recipe == null ? item.recipes : [job.recipe]),
-    high: !!job.preferHighQuality, quantity: job.quantity ?? 0, rescan: !!job.rescan, loopSource: job.plugin === 'farm' ? 'task' : undefined }
+    high: !!job.preferHighQuality, quantity: job.quantity ?? 0, rescan: !!job.rescan, loopSource: job.plugin === 'farm_shiny' ? 'task' : undefined }
 }
 
 export function appendJobs(data: Library, jobs: Job[]): Library {
@@ -174,28 +260,29 @@ export function appendJobs(data: Library, jobs: Job[]): Library {
   }) }
 }
 
-export type WorkflowFile = { format: 'apap-next.workflow'; version: 1; plan: Plan; clock: string }
+export type WorkflowFile = { format: 'apap-next.workflow'; version: 1 | 2 | 3; plan: Plan; clock: string }
 export const maxWorkflowBytes = 2 * 1024 * 1024
 export function workflowFile(plan: Plan, clock: string): WorkflowFile {
-  return { format: 'apap-next.workflow', version: 1, plan, clock }
+  return { format: 'apap-next.workflow', version: flatten(plan.rows).some(r => r.kind === 'condition' || r.rules || r.bindings) ? 3 : flatten(plan.rows).some(r => r.binding || r.when) ? 2 : 1, plan, clock }
 }
 
 export function readWorkflow(text: string, plans: Plan[]) {
   let file: WorkflowFile
   try { file = JSON.parse(text) }
   catch { throw new Error('wf.badFile') }
-  if (file?.format !== 'apap-next.workflow' || file.version !== 1 ||
+  if (file?.format !== 'apap-next.workflow' || ![1,2,3].includes(file.version) ||
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'map', 'loopSource'])
-  const all = source.rows.flatMap(r => [r, ...r.body])
+  const fields = new Set([...Object.keys(row('wait')), 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules', 'loopSource'])
+  const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
+  if (workflowFile(source, file.clock).version !== file.version) throw new Error('wf.badFile')
   const base = source.name.trim()
   let name = base
   for (let i = 2; plans.some(p => p.name === name); i++) name = base + ' (' + i + ')'
   return {
-    plan: { id: crypto.randomUUID(), name, rows: source.rows.map(copy) },
+    plan: { id: crypto.randomUUID(), name, rows: copyRows(source.rows) },
     clock: file.clock,
     disarmed: source.rows.some(r => r.kind === 'shutdown' && r.enabled),
   }

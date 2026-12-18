@@ -9,12 +9,12 @@ function parseJob(value: unknown): Job | undefined {
   if (!value || typeof value !== 'object') return
   const { plugin, routeId, rounds, resume, category, recipe, quantity, recipes, preferHighQuality, loop, intervalSec, lines } =
     value as Record<string, unknown>
-  if (plugin === 'farm' && Array.isArray(lines) && lines.length > 0 && lines.length <= maxJobs &&
+  if (plugin === 'farm_shiny' && Array.isArray(lines) && lines.length > 0 && lines.length <= maxJobs &&
       typeof rounds === 'number' && typeof resume === 'boolean' &&
       lines.every(id => typeof id === 'string' && id.trim()) && !loop && (typeof routeId !== 'string' || !routeId.trim()) &&
       (intervalSec == null || typeof intervalSec === 'number' && Number.isInteger(intervalSec) && intervalSec >= 0 && intervalSec <= 86400)) {
-    // A farm task names the lines of its batch and may loop on its own.
-    const batch: Job = { plugin: 'farm', routeId: '', lines: [...lines as string[]], rounds, resume, category: category === 'mail' ? 'mail' : 'daily' }
+    // The farm batch names its lines and may loop on its own.
+    const batch: Job = { plugin: 'farm_shiny', routeId: '', lines: [...lines as string[]], rounds, resume, category: category === 'mail' ? 'mail' : 'daily' }
     return intervalSec ? { ...batch, intervalSec: intervalSec as number } : batch
   }
   if (typeof rounds !== 'number' || !Number.isInteger(rounds) || rounds < 1 || rounds > 999 ||
@@ -66,5 +66,5 @@ export function parseQueue(raw: string | null): QueueMemory {
 export function availableJobs(jobs: Job[], routes: Summary[]) {
   const available = new Set(routes.filter(route => !route.previewOnly).map(route => route.id))
   // A farm batch is available when at least one of its lines is.
-  return jobs.filter(job => !['patrol', 'farm'].includes(job.plugin) || (job.lines ? job.lines.some(id => available.has(id)) : available.has(job.routeId)))
+  return jobs.filter(job => !['patrol', 'farm', 'farm_shiny'].includes(job.plugin) || (job.lines ? job.lines.some(id => available.has(id)) : available.has(job.routeId)))
 }

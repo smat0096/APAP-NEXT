@@ -24,41 +24,6 @@ internal static partial class Program
         steering.Compute(new(0, 0), new(100, 0), 70, 0.055, 12.5);
         Check(steering.Compute(new(0, 0), new(100, 0), 80, 0.055, 12.5).MouseDx < 0, "a shrinking error brakes the turn");
 
-        var calibration = new YawCalibration(3.2);
-        Check(!calibration.Observe(10, 90) && !calibration.Observe(120, 2) && !calibration.Observe(-120, 10),
-            "tiny turns, tiny rotations and the wrong direction are not readings");
-        Check(calibration.Observe(120, 10) && Math.Abs(calibration.PixelsPerDegree - (3.2 + 0.75 * (12 - 3.2))) < 1e-9,
-            "the first reading moves most of the way");
-        Check(!calibration.Calibrated, "one reading is not a track record yet");
-        Check(calibration.Observe(130, 10) && calibration.Calibrated, "two readings make a track record");
-        double learned = calibration.PixelsPerDegree;
-        Check(!calibration.Observe(600, 10) && calibration.PixelsPerDegree == learned, "a reading far off is rejected");
-        calibration.Reset();
-        Check(calibration.PixelsPerDegree == learned, "a new target keeps what was learned");
-        calibration.Observe(128, 10);
-        Check(Math.Abs(calibration.PixelsPerDegree - 12.8) < Math.Abs(learned - 12.8), "readings from before the target still count");
-        var fresh = new YawCalibration(500);
-        Check(fresh.PixelsPerDegree == YawCalibration.MaxPixelsPerDegree, "the setting is bounded");
-        fresh.Reset();
-        Check(fresh.PixelsPerDegree == YawCalibration.MaxPixelsPerDegree, "a new target keeps where an uncalibrated estimate started");
-
-        // Tasks that keep their estimate hand it to the next task and to the host, for the setting it was learned with.
-        double reported = 0;
-        YawCalibration.Learned += pixels => reported = pixels;
-        YawCalibration.Remember(6.5, 9.25);
-        var restored = new YawCalibration(6.5, keepLearned: true);
-        Check(restored.PixelsPerDegree == 9.25 && !restored.Calibrated, "a task starts from what an earlier run learned for its setting");
-        restored.Reset();
-        Check(restored.PixelsPerDegree == 9.25, "a new target keeps a restored estimate that has no track record yet");
-        Check(restored.Observe(92, 10) && Math.Abs(reported - restored.PixelsPerDegree) < 1e-9, "the host is told about every change");
-        var follower = new YawCalibration(6.5, keepLearned: true);
-        Check(follower.PixelsPerDegree == restored.PixelsPerDegree && !follower.Calibrated, "the next task starts from what the last one learned");
-        Check(new YawCalibration(7, keepLearned: true).PixelsPerDegree == 7, "a changed setting is not overridden by an earlier estimate");
-        Check(new YawCalibration(6.5).PixelsPerDegree == 6.5, "a caller that does not keep it starts from the setting");
-        var memory = new YawCalibration.Memory(7, 9, DateTimeOffset.Now);
-        Check(double.IsNaN(memory.For(6.5)) && memory.For(7) == 9, "a stored estimate only applies to the setting it was learned for");
-        YawCalibration.Remember(6.5, 6.5);
-
         var smoother = new AngleSmoother();
         Close(smoother.Update(350), 350, "first sample passes through");
         Check(smoother.Update(10) is > 358 and < 360, "smoothing averages across north");

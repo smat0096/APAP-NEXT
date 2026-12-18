@@ -12,8 +12,8 @@ namespace Apap.Plugins.ShinyFarm;
 public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> session, RunJournal journal, FarmShots shots,
     Action<WorldPoint>? onCleared = null) : IActivity
 {
-    public const string Id = "farm";
-    public static readonly PluginSpec Spec = new(Id, "task.farm", "1.0.0", ["lines", "rounds", "intervalSec", "resume"]);
+    public const string Id = "farm_shiny";
+    public static readonly PluginSpec Spec = new(Id, "task.farm_shiny", "1.0.0", ["lines", "rounds", "intervalSec", "resume"]);
 
     /// <summary>A farm task names the lines it runs. They are resolved and checked before the task starts.</summary>
     public static bool Accepts(Job job) => job.Lines is { Length: > 0 } named && named.All(id => !string.IsNullOrWhiteSpace(id));
@@ -42,7 +42,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
                 int next = _index + 1;
                 while (next < lines.Count && _held.Contains(lines[next].Id))
                 {
-                    run.Log.Add("farm.avoided", lines[next].Name);
+                    run.Log.Add("farmShiny.avoided", lines[next].Name);
                     next++;
                 }
                 if (next >= lines.Count) return _partial ? StepResult.Partial : StepResult.Done;
