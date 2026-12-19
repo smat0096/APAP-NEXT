@@ -244,6 +244,21 @@ internal static partial class Program
         Check(RoutePurpose.Accepts(farmLine, "farm_shiny") && !RoutePurpose.Accepts(farmLine, "patrol") &&
             !RoutePurpose.Accepts(farmLine, "farm") && !RoutePurpose.Accepts(farmLine, "rewards"),
             "a line of the farm batch runs with the farm batch only");
+        // A line is known by the identifier it was made with, and by its name only when it has none.
+        Check(sample.Identity == "name:" + sample.Name, "a line made here has no identifier and is known by its name");
+        var identified = sample with { SourceId = "farm:abc" };
+        Check(identified.Identity == "id:farm:abc" && identified with { Name = "renamed" } is { Identity: "id:farm:abc" } &&
+            identified with { Id = "somewhere-else" } is { Identity: "id:farm:abc" },
+            "the identity of a line ignores its stored id and its name once it has an identifier");
+        Check(sample with { SourceId = "" } is { Identity: var byName } && byName == "name:" + sample.Name,
+            "an empty identifier is no identifier");
+        // What a line holds does not depend on which copy it is.
+        string key = sample.ContentKey();
+        var elsewhere = sample with { Id = "elsewhere", Revision = 9, BaseHash = "abc", SourceId = "farm:x" };
+        Check(key == elsewhere.ContentKey(), "the content key ignores the id, the revision, the stored hash and the identifier");
+        var renamed = sample with { Name = "renamed" };
+        var moved = sample with { Points = [.. sample.Points.Select((p, i) => i == 0 ? p with { X = p.X + 1 } : p)] };
+        Check(key != renamed.ContentKey() && key != moved.ContentKey(), "the content key changes with the name and with a point");
         foreach (var (line, what) in new[] { ((sample with { Purpose = "egg" }), "an unknown purpose"),
             ((new Route("b", "walk", atlas.Id, "1", 1, points, Purpose: RoutePurpose.FarmShiny)), "a batch line that is not flown") })
         {

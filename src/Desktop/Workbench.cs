@@ -285,7 +285,9 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     private static void ValidateJob(Job job)
     {
-        if (job == null || job.Rounds is < 1 or > 999 || job.IntervalSec is < 0 or > 86400) throw new DataError("error.job");
+        // Zero rounds is unbounded, and only the farm batch may loop without an end.
+        bool unbounded = job?.Plugin == FarmBatch.Spec.Id && job.Rounds == 0;
+        if (job == null || !unbounded && job.Rounds is < 1 or > 999 || job.IntervalSec is < 0 or > 86400) throw new DataError("error.job");
         bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
             job.Plugin == FarmBatch.Spec.Id ? FarmBatch.Accepts(job) :
             job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
@@ -344,7 +346,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         foreach (var job in jobs)
         {
             ValidateJob(job);
-            if (workflow != null && job.Loop) throw new DataError("error.job");
+            if (workflow != null && (job.Loop || job.Plugin == FarmBatch.Spec.Id && job.Rounds == 0)) throw new DataError("error.job");
             if (job.Plugin != Patrol.Spec.Id && job.Plugin != Farm.Spec.Id && job.Plugin != FarmBatch.Spec.Id) continue;
             // A patrol job or a farm job names one line. A farm batch names the lines of its batch, and they stay on one map.
             string[] named = job.Plugin == FarmBatch.Spec.Id ? job.Lines ?? [] : [job.RouteId];

@@ -77,8 +77,27 @@ public sealed record FarmPreset(bool Smart, string[]? Axis, int Delay, int Death
 public sealed record Route(
     string Id, string Name, string MapId, string MapVersion, int Revision, Waypoint[] Points,
     WorldPoint[][]? Fences = null, WorldPoint[][]? Roads = null, bool Loop = false, string? BaseHash = null,
-    bool Flight = false, bool PreviewOnly = false, string Purpose = RoutePurpose.Patrol, FarmPreset? FarmOptions = null)
+    bool Flight = false, bool PreviewOnly = false, string Purpose = RoutePurpose.Patrol, FarmPreset? FarmOptions = null,
+    string? SourceId = null)
 {
+    /// <summary>
+    /// What the line was before it was stored here: the identifier it has where it was made. It does not
+    /// change with the file name, so two copies of one line, a personal one and a shipped one, share it
+    /// even after one of them was corrected. A line made in the editor has none.
+    /// </summary>
+    public string Identity => SourceId is { Length: > 0 } source ? "id:" + source : "name:" + Name;
+
+    /// <summary>
+    /// What a line holds, without the three fields that only tell which copy it is: its id, its revision
+    /// and the hash of the file it was edited from. Two lines with one key hold the same points.
+    /// </summary>
+    public string ContentKey()
+    {
+        Route content = this with { Id = "", BaseHash = null, Revision = 0, SourceId = null };
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(content, JsonFile.Options)));
+    }
+
     // Existing imported boss names predate language tags and were calibrated on the Simplified Chinese client.
     [System.Text.Json.Serialization.JsonIgnore]
     public string ClientLocale => Points.FirstOrDefault() is { BossName: { Length: > 0 } } first
@@ -200,6 +219,10 @@ public static class RoutePurpose
     };
 }
 
+/// <summary>
+/// What a line contains, without the two fields that only identify the copy: its id and its revision.
+/// Two lines with the same key are the same line.
+/// </summary>
 public sealed record RouteSummary(string Id, string Name, int Revision, RouteSource Source,
     int PointCount, string MapVersion, string MapId, bool Flight, bool PreviewOnly, bool ManualStart,
     string Purpose = RoutePurpose.Patrol);

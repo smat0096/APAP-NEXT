@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { compile, defaultFarmLoop, farmJobLoop, farmJobs, fromJob, readChecked, readFarmLoop, row, valid } from '../src/workflowPlan.ts'
 import { parseQueue } from '../src/queueMemory.ts'
+import { EARLY_ENGAGE_RADIUS_M, FIGHT_LEASH_M } from '../src/farmShinyRange.ts'
+import { readFileSync } from 'node:fs'
 
 const plan = (...rows) => ({ id: 'plan', name: 'test', rows })
 const lines = [
@@ -18,6 +20,16 @@ test('the farm batch is the checked lines of its page, one batch per map', () =>
   assert.ok(jobs.every(job => job.plugin === 'farm_shiny' && job.routeId === ''))
   assert.deepEqual(farmJobs(lines, farm.loop, 'felis').map(job => job.lines), [['b1']])
   assert.deepEqual(farmJobs([], farm.loop), [])
+})
+
+test('zero rounds runs the batch without an end on its own and cannot sit in a workflow step', () => {
+  const unbounded = { rounds: 0, multi: false, cooldownMin: 10 }
+  assert.deepEqual(farmJobs(lines, unbounded).map(job => job.rounds), [0, 0])
+  assert.deepEqual(parseQueue(JSON.stringify([{ ...farmJobs(lines, unbounded)[0], intervalSec: 600 }])).jobs,
+    [{ ...farmJobs(lines, unbounded)[0], intervalSec: 600 }])
+  assert.throws(() => compile(plan(row('farm_shiny')), [], '', [], { lines, loop: unbounded }), /wf.farmShinyUnbounded/)
+  const workflow = compile(plan({ ...row('farm_shiny'), loopSource: 'workflow' }), [], '', [], { lines, loop: unbounded }).jobs
+  assert.ok(workflow.every(job => job.rounds === 1))
 })
 
 test('the loop comes from the settings of the batch or, when the row says so, from the workflow', () => {
@@ -55,9 +67,20 @@ test('the farm batch survives the saved queue', () => {
 
 test('the settings of the batch fall back to their defaults when the stored ones are unusable', () => {
   assert.deepEqual(readFarmLoop(null), defaultFarmLoop)
-  assert.deepEqual(readFarmLoop('{"rounds":0,"multi":"yes","cooldownMin":5000}'), defaultFarmLoop)
+  assert.deepEqual(readFarmLoop('{"rounds":-1,"multi":"yes","cooldownMin":5000}'), defaultFarmLoop)
   assert.deepEqual(readFarmLoop('{"rounds":4,"multi":true,"cooldownMin":12.5}'), { rounds: 4, multi: true, cooldownMin: 12.5 })
+  // Zero rounds is unbounded and survives.
+  assert.deepEqual(readFarmLoop('{"rounds":0,"multi":true,"cooldownMin":12}'), { rounds: 0, multi: true, cooldownMin: 12 })
   assert.deepEqual(readChecked('["a","a","b"]'), ['a', 'b'])
   assert.deepEqual(readChecked('{broken'), [])
   assert.deepEqual(readChecked('[1]'), [])
+})
+
+test('the ranges drawn on the map are the ones the engine works with', () => {
+  const engine = readFileSync(new URL('../../src/Games/AzurPromilia/Farm/FarmMath.cs', import.meta.url), 'utf8')
+  const engage = engine.match(/EarlyEngageRadiusM = (\d+)/)
+  const leash = engine.match(/MaxLeashM = (\d+)/)
+  assert.ok(engage && leash, 'the engine settings name both ranges')
+  assert.equal(EARLY_ENGAGE_RADIUS_M, Number(engage[1]))
+  assert.equal(FIGHT_LEASH_M, Number(leash[1]))
 })

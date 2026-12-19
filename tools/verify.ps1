@@ -6,6 +6,8 @@ $ErrorActionPreference = 'Stop'
 $item = Get-Item -LiteralPath $Path
 $discoveryProfile = 'content/games/azur-promilia/visual/common/discovery/profile-v1.bin'
 $discoveryHash = '21f060fd9242db062cc5682419952d588a8997738abe559d5de24adca202a658'
+# Lines that ship on one machine only: the folder is left out of the repository, see .gitignore.
+$localLines = '^content/games/azur-promilia/routes/local/[A-Za-z0-9._-]+\.json$'
 $flightRoutes = @(
     1..10 | ForEach-Object { 'content/games/azur-promilia/routes/felis/{0:D3}.json' -f $_ }
     1..9 | ForEach-Object { 'content/games/azur-promilia/routes/sprout-valley/{0:D3}.json' -f $_ }
@@ -86,9 +88,9 @@ try {
         $isBundledOcr = $name -cmatch '^content/games/azur-promilia/models/zh-CN/(det\.onnx|rec\.onnx|keys\.txt)$'
         $isBundledPortrait = $name -cmatch '^content/games/azur-promilia/kibo/v1/portraits/\d{6}\.png$'
         if ($name -match '(^|/)(\.\.?|\.work|\.git|node_modules|maps|records|workshop|WebView2)(/|$)|\.sqlite3?$|\.db$|(^|/)settings\.json$|(^|/)sightings\.json$|\.jpe?g$' -or
-            ($name -match '(^|/)routes(/|$)' -and $name -cnotin $flightRoutes) -or
+            ($name -match '(^|/)routes(/|$)' -and $name -cnotin $flightRoutes -and $name -cnotmatch $localLines) -or
             (($name -match '(^|/)models(/|$)|\.onnx$') -and !$isBundledOcr) -or
-            ($name -like 'content/*' -and $name -notin $required -and !$isBundledPortrait) -or
+            ($name -like 'content/*' -and $name -notin $required -and !$isBundledPortrait -and $name -cnotmatch $localLines) -or
             ($name -like '*.bin' -and $name -cne $discoveryProfile) -or
             ($name -like '*.png' -and $name -notin $required -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$' -and !$isBundledPortrait)) {
             throw "包含发布范围外的数据 $name"

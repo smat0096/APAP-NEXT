@@ -122,6 +122,19 @@ internal static partial class Program
         Check(FarmPath.ArrivalRadius(points[2], true, false, settings) == 10 && FarmPath.ArrivalRadius(points[1], true, false, settings) == 6.5 &&
             FarmPath.ArrivalRadius(points[2], false, true, settings) == 4.5 && FarmPath.ArrivalRadius(points[2], false, false, settings) == 6.5,
             "arrival radius by air, ground and landing");
+        var led = FarmPath.Lead(new(100, 100), 10, 0, 150, 30);
+        Close(led.X, 101.5, "a position is led forward by the measured velocity");
+        led = FarmPath.Lead(new(100, 100), 10, 0, 900, 30);
+        Close(led.X, 106, "a lead never looks further than 600 ms ahead");
+        led = FarmPath.Lead(new(100, 100), 90, 0, 300, 30);
+        Close(led.X, 109, "a lead is capped at the craft's speeds");
+        led = FarmPath.Lead(new(100, 100), 0, 0, 300, 30);
+        Close(led.X, 100, "a standstill is not led");
+        Close(led.Y, 100, "a standstill holds the point");
+        led = FarmPath.Lead(new(100, 100), double.NaN, 5, 300, 30);
+        Close(led.X, 100, "a broken velocity is not led");
+        led = FarmPath.Lead(new(100, 100), 10, 0, -5, 30);
+        Close(led.X, 100, "no lead for a stale clock");
         Check(FarmPath.FlightScanSlot(false, 50, 100) is null && FarmPath.FlightScanSlot(true, 50, 100) == 1 &&
             FarmPath.FlightScanSlot(false, 150, 100) == 2 && FarmPath.FlightScanSlot(true, 150, 100) == 1, "party slot alternates far from the target");
 

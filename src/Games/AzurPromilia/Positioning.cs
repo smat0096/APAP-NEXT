@@ -14,7 +14,10 @@ public sealed class Positioning(GameSession game)
     private bool _confirmingTeleport;
     private bool _requestedDetail;
     private bool _triedOtherLayer;
-    private bool _checkedOrigin;
+    private bool _checkedOrigin, _recheckOrigin;
+    private long _originCheckedAt;
+    // How often a task that waits at its anchor looks again for a player who was brought there by hand.
+    private const int OriginRecheckMs = 2000;
     private bool _openedRegions;
     private bool _pickedRegion;
     private int _selectorAttempts;
@@ -23,6 +26,9 @@ public sealed class Positioning(GameSession game)
     private long _detailSeenAt;
     private long _clickUntil;
     private int _registrationMisses;
+    private long _unregisteredAt;
+    // How long a view that cannot be registered is given to settle before another layer of the map is tried.
+    private const int RegistrationGraceMs = 1500;
     private readonly PositionContinuity _continuity = new();
     private int _pans;
     private Pixel? _priorTarget;
@@ -33,6 +39,9 @@ public sealed class Positioning(GameSession game)
     private int _dismissals;
     private int _mapCycles;
     private WorldPoint? _anchor;
+    private WorldPoint? _landing;
+    // How long a teleport may take from the button to the world.
+    private const int TransitMs = 35000;
     private Waypoint? _boss;
     private WorldPoint? _mapSeed;
     private long _lastAcceptedId = -1;
@@ -41,20 +50,31 @@ public sealed class Positioning(GameSession game)
     public bool AwaitingDetail => _needMap && _anchor.HasValue;
     internal bool ReadingBoss => AwaitingDetail && _boss != null && _requestedDetail;
     public bool InMap => _needMap || _closing;
-    public bool InTransit(long now) => _waitingForLanding && now < _landingUntil;
+    /// <summary>From pressing the transport button until the world is back. What is shown meanwhile is the teleport, not an obstruction.</summary>
+    public bool InTransit(long now) => (_confirmingTeleport || _waitingForLanding) && now < _landingUntil;
     public int Failures => _continuity.Failures;
+    /// <summary>How far the last try for the anchor got. It goes into the log of a task that gives up.</summary>
+    public string AnchorAttempts =>
+        $"pans={_pans} zooms={_zoomAttempts} markers={_teleportTries} buttons={_teleportClickTries} misses={_registrationMisses}";
 
-    public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null, bool requireTeleport = false)
+    /// <param name="recheckOrigin">A task that waits at the anchor looks for a player already there again, so a teleport
+    /// done by hand is recognized instead of the map being opened for the same teleport.</param>
+    public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null, bool requireTeleport = false,
+        bool recheckOrigin = false, double landingToleranceM = 24)
     {
         _needMap = true;
         _closing = _waitingForLanding = _confirmingTeleport = _requestedDetail = _triedOtherLayer = false;
         _checkedOrigin = requireTeleport;
+        (_recheckOrigin, _originCheckedAt) = (recheckOrigin, 0);
         _openedRegions = _pickedRegion = false;
         _selectorAttempts = _stalledPans = _zoomAttempts = _teleportClickTries = 0;
         _teleportClickedAt = _detailSeenAt = 0;
         _priorTarget = null;
         _anchor = anchor;
         _boss = anchor != null && !string.IsNullOrWhiteSpace(departure?.BossName) ? departure : null;
+        // Where the teleport puts the player: the landing a departure with a pin was measured at, else the pin itself.
+        _landing = departure is { Teleport: not null } ? departure.Position : anchor;
+        _continuity.LandingToleranceM = landingToleranceM;
         _mapSeed = hint;
         _continuity.Reset();
         _registrationMisses = _pans = _dismissals = _teleportTries = _mapCycles = 0;
@@ -71,15 +91,16 @@ public sealed class Positioning(GameSession game)
         }
         MiniFix? initial = null;
         // Starting at the selected node is common after a manual teleport or resuming a probe.
-        if (!_checkedOrigin && _needMap && _anchor is { } origin && scene is { Page: "ap.world", Overlay: null })
+        if (_needMap && _anchor is { } origin && scene is { Page: "ap.world", Overlay: null } &&
+            (!_checkedOrigin || _recheckOrigin && run.NowMs - _originCheckedAt >= OriginRecheckMs))
         {
-            _checkedOrigin = true;
+            (_checkedOrigin, _originCheckedAt) = (true, run.NowMs);
             var local = game.Locator.LocateMini(frame, scene, null, true, token);
             if (local is { Ambiguous: false, Score: >= .60, Position: { } current } &&
-                current.DistanceTo(_boss?.Position ?? origin) < 8 && game.IsCurrent(frame))
+                current.DistanceTo(_landing ?? origin) < 8 && game.IsCurrent(frame))
             {
                 initial = local;
-                _continuity.Reset(_boss?.Position ?? origin);
+                _continuity.Reset(_landing ?? origin);
                 _anchor = null;
                 _needMap = false;
                 _mapSeed = current;
@@ -91,7 +112,7 @@ public sealed class Positioning(GameSession game)
             // Verified that the teleport confirmation overlay closed (loading started or already in world).
             _confirmingTeleport = false;
             _needMap = _requestedDetail = false;
-            _mapSeed = _boss?.Position ?? _anchor;
+            _mapSeed = _landing;
             _anchor = null;
             _continuity.Reset(_mapSeed);
             if (scene.Page == "ap.world")
@@ -102,7 +123,7 @@ public sealed class Positioning(GameSession game)
             else
             {
                 _waitingForLanding = true;
-                _landingUntil = run.NowMs + 35000;
+                _landingUntil = run.NowMs + TransitMs;
                 run.Status("nav.teleporting");
                 return LocationState.Observing;
             }
@@ -168,6 +189,11 @@ public sealed class Positioning(GameSession game)
                     if (_requestedDetail && run.NowMs < _clickUntil) return LocationState.Observing;
                     // Starting a retry while the previous target is still open must not trap the route.
                     if (_dismissals++ >= 2 || !game.IsCurrent(frame)) return LocationState.Unavailable;
+                    // The reason goes into the log: the view, the button, the title and the name read from the panel.
+                    run.Log.Add("nav.reselect", $"{(view is null ? "noview" : $"off={view.Unproject(frame.Content.Center).DistanceTo(_anchor!.Value):F1}m")} " +
+                        $"button={scene.Hits.ContainsKey("teleport")} title={scene.Hits.ContainsKey("teleportTitle")} " +
+                        $"named={scene.PanelLabels.Any(label => label.Contains(TextMatch.Compact(_boss?.BossName ?? ""), StringComparison.Ordinal))} " +
+                        $"labels={string.Join(';', scene.PanelLabels.Take(6))}");
                     _requestedDetail = false;
                     game.Key(run, scene, "menu", 650);
                     run.Status("nav.reselect");
@@ -205,6 +231,7 @@ public sealed class Positioning(GameSession game)
                     game.Act(run, scene, new(InputKind.Click, From: clickAt), 550);
                     _confirmingTeleport = true;
                     _teleportClickedAt = run.NowMs;
+                    _landingUntil = run.NowMs + TransitMs;
                     _teleportClickTries++;
                     run.Log.Add("nav.clickTeleport",
                         $"try={_teleportClickTries} hit={teleportBox.X},{teleportBox.Y},{teleportBox.Width}x{teleportBox.Height} click={clickAt.X},{clickAt.Y} frame={frame.Width}x{frame.Height} content={frame.Content.X},{frame.Content.Y},{frame.Content.Width}x{frame.Content.Height}");
@@ -278,7 +305,10 @@ public sealed class Positioning(GameSession game)
         token.ThrowIfCancellationRequested();
         if (fix == null)
         {
-            if (++_registrationMisses < 2) return LocationState.Observing;
+            if (++_registrationMisses == 1) _unregisteredAt = run.NowMs;
+            // The opening of the map, a pan and a zoom each leave the view unregistrable for a moment.
+            if (_registrationMisses < 2 || _anchor != null && run.NowMs - _unregisteredAt < RegistrationGraceMs)
+                return LocationState.Observing;
             if (_anchor != null && _pans == 0 && !_openedRegions && !_pickedRegion &&
                 !scene.Hits.ContainsKey("mapName." + game.TargetMap) && game.Click(run, scene, "mapSwitch", 1250))
             {
@@ -304,10 +334,19 @@ public sealed class Positioning(GameSession game)
 
         if (_anchor is { } anchor)
         {
+            _registrationMisses = 0;
             var target = fix.Project(anchor);
             var box = fix.Viewport.Intersect(frame.Content);
             if (box.Width < 40 || box.Height < 40) return LocationState.Unavailable;
             var safe = new PixelRect(box.X + 14, box.Y + 14, box.Width - 28, box.Height - 28);
+            if (safe.Contains(target))
+            {
+                // The map glides on after a drag or a zoom. A pin that still moves is clicked once it stands still:
+                // a click on the bare map opens the marker panel instead of the teleport panel.
+                bool gliding = _priorTarget is not { } last || Math.Abs(last.X - target.X) + Math.Abs(last.Y - target.Y) > 8;
+                _priorTarget = target;
+                if (gliding) return LocationState.Observing;
+            }
             if (!safe.Contains(target))
             {
                 if (++_pans > 12) return LocationState.Unavailable;

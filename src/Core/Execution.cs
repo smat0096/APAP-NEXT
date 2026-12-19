@@ -250,7 +250,8 @@ public sealed partial class Engine : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_closed, this);
             StopLocked();
             var previous = _worker;
-            _jobs = jobs.Select(j => j with { Rounds = Math.Clamp(j.Rounds, 1, 999) }).ToArray();
+            // Zero rounds loops without an end; validation allows it only where it is meaningful.
+            _jobs = jobs.Select(j => j with { Rounds = j.Rounds == 0 ? 0 : Math.Clamp(j.Rounds, 1, 999) }).ToArray();
             _index = 0;
             _flow = progress;
             _round = 1;
@@ -373,7 +374,7 @@ public sealed partial class Engine : IAsyncDisposable
         {
             var job = jobs[index];
             int retry = 0;
-            for (int round = 1; round <= job.Rounds;)
+            for (int round = 1; job.Rounds <= 0 || round <= job.Rounds;)
             {
                 lifetime.ThrowIfCancellationRequested();
                 while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);

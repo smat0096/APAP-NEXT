@@ -8,6 +8,9 @@ namespace Apap.Plugins.ShinyFarm;
 /// The farm task: the farm lines checked on the farm page for one map, run one after another. A round
 /// is over when its last line is. The task loops on its own when the job names more than one round:
 /// the first line that had something to do is where the interval before the next round counts from.
+/// Zero rounds loops without an end.
+/// A line that gives up is named in the log and the batch goes on with the next one: the batch is
+/// partial when another line ran, and unavailable when no line left its start.
 /// </summary>
 public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> session, RunJournal journal, FarmShots shots,
     Action<WorldPoint>? onCleared = null) : IActivity
@@ -22,7 +25,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
     private readonly string[] _held = [.. journal.OpenLines(Id)];
     private FarmLine? _line;
     private int _index = -1, _goals, _finished;
-    private bool _partial;
+    private bool _gaveUp, _worked;
 
     public string Label => lines.Count <= 3 ? string.Join(" · ", lines.Select(line => line.Name))
         : string.Join(" · ", lines.Take(2).Select(line => line.Name)) + " · +" + (lines.Count - 2);
@@ -45,7 +48,8 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
                     run.Log.Add("farmShiny.avoided", lines[next].Name);
                     next++;
                 }
-                if (next >= lines.Count) return _partial ? StepResult.Partial : StepResult.Done;
+                if (next >= lines.Count)
+                    return _gaveUp ? _worked ? StepResult.Partial : StepResult.Unavailable : StepResult.Done;
                 _index = next;
                 // Each line counts its goals from where the lines before it stopped.
                 _goals += _finished;
@@ -53,10 +57,13 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             }
             var result = await line.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
             if (result == StepResult.Continue) return result;
-            _finished = line.Count;
+            // A line that gave up counts the goals it dealt with, not the ones it never flew to.
+            _finished = result == StepResult.Done ? line.Count : line.Reached;
             // A line that had goals ran. The first of them starts the interval before the next round.
             if (line.Count > 0) run.PartEnded();
-            if (result != StepResult.Done) _partial = true;
+            // A line that gave up leaves the batch partial when another line ran, and unavailable when none did.
+            _gaveUp |= result != StepResult.Done;
+            _worked |= line.Count > 0 && (result == StepResult.Done || line.Departed);
             line.Dispose();
             _line = null;
         }

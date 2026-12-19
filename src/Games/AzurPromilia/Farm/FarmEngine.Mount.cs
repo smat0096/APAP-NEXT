@@ -253,7 +253,7 @@ public sealed partial class FarmEngine
     {
         int limit = _slotTwo ? (int)Math.Max(0, 1200 - (now - _scanSwitchAt)) : 0;
         if (limit > 0) _script.Wait(limit);
-        _script.Add(Tap(_party[0], 45), settleMs);
+        _script.Add(Slot(0), settleMs);
         _slotTwo = false;
         _scanSwitchAt = now + limit;
     }

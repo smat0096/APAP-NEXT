@@ -31,6 +31,11 @@ public sealed partial class FarmEngine : IDisposable
     private readonly FarmSteering _steering;
     private readonly TurnCalibration _calibration;
     private int _turnDx;
+    private int _probe;
+    private bool _probed;
+    private double _probeYaw;
+    // The turn that measures a sensitivity nobody has measured yet: far enough for the 3 degree compass.
+    private const int ProbePixels = 240;
     private double _turnFrom, _loggedPpd;
     private long _turnLastAt;
     private readonly AngleSmoother _smoother = new();
@@ -38,10 +43,37 @@ public sealed partial class FarmEngine : IDisposable
     private readonly FarmWaypoint[] _points;
     private readonly HashSet<int> _cleared = [];
 
+    private bool _hasVelocity;
+
+    /// <summary>Speed and direction from the last two accepted fixes, smoothed. A jump beyond the
+    /// craft's speeds is a teleport or a bad fix: the estimate starts over.</summary>
+    private void TrackVelocity(Frame frame)
+    {
+        long at = frame.CapturedMs;
+        if (_lastFixMs > 0 && at > _lastFixMs)
+        {
+            double seconds = Math.Clamp((at - _lastFixMs) / 1000.0, 0.05, 1);
+            var raw = new WorldPoint((_here.X - _lastFix.X) / seconds, (_here.Y - _lastFix.Y) / seconds);
+            if (raw.DistanceTo(default) <= 40)
+                _velocity = _hasVelocity
+                    ? new(_velocity.X + .4 * (raw.X - _velocity.X), _velocity.Y + .4 * (raw.Y - _velocity.Y))
+                    : raw;
+            else _velocity = default;
+            _hasVelocity = true;
+        }
+        if (at - _lastFixMs > 1200) _hasVelocity = false;
+        (_lastFix, _lastFixMs) = (_here, Math.Max(at, _lastFixMs));
+    }
+
     private Mode _mode;
     private long _seen = -1;
     private bool _located, _flying, _combo, _plateSeen;
     private WorldPoint _here;
+    /// <summary>The measured position led forward by the measured velocity, for steering and arrival.</summary>
+    private WorldPoint _steerHere;
+    private WorldPoint _velocity;
+    private WorldPoint _lastFix;
+    private long _lastFixMs;
     private WorldPoint? _lastHere;
     private double? _yaw;
     private Target? _bar;
@@ -106,11 +138,15 @@ public sealed partial class FarmEngine : IDisposable
         _points = [.. points];
         _lastHeight = _points[1].HeightM;
         _position = new Positioning(game);
-        _position.Reset(start, departure: departure);
+        // The line waits at its start until a position is measured. A player brought there by hand is looked for again.
+        // The line's start is where the teleport lands, which a boss node puts 41 to 69 m from its pin.
+        _position.Reset(start, departure: departure, recheckOrigin: true, landingToleranceM: _points[0].ToleranceM);
     }
 
     /// <summary>Points already dealt with. The first point is the start, so the count begins with the first flight.</summary>
     public int Index => _index - 1;
+    /// <summary>Whether the line has left its start. One that gives up before that has done nothing.</summary>
+    public bool Departed => _mode != Mode.Origin;
     // Where this line's goals start counting when it is one of several run one after another.
     public int GoalOffset { get; init; }
     public int Count => Math.Max(0, _points.Length - 1);
@@ -131,10 +167,12 @@ public sealed partial class FarmEngine : IDisposable
 
     public async ValueTask<FarmStep> Step(Frame? frame, RunContext run, CancellationToken token)
     {
-        var scene = await _game.ObserveAsync(frame, run, token, seekMap: _position.InMap,
+        // The teleport panel of the line's start is expected here: without accepting it the session would close it.
+        var scene = await _game.ObserveAsync(frame, run, token, seekMap: _position.InMap, acceptTeleport: _position.AwaitingDetail,
             inTransit: _position.InTransit(run.NowMs), bossDetail: _position.ReadingBoss).ConfigureAwait(false);
         if (frame is null || scene is null)
         {
+            if (_game.BlockedReason is { } blocked) return Failed(run, blocked);
             // The session is handling a menu, a popup, a lost window or a loading screen, and has released the keys.
             _script.Clear();
             _keys.Forget();
@@ -160,9 +198,16 @@ public sealed partial class FarmEngine : IDisposable
             _bar = bars.Length > 0 ? bars[0] : null;
         }
         var state = _position.Observe(frame, scene, run, token);
-        if (state == LocationState.Unavailable) return Failed(run, "nav.locationFailed");
+        if (state == LocationState.Unavailable) return Failed(run, "nav.locationFailed", _position.AnchorAttempts);
         _located = state == LocationState.Measured;
-        if (_located) _lastHere = _here = _position.Position;
+        if (_located)
+        {
+            _lastHere = _here = _position.Position;
+            TrackVelocity(frame);
+        }
+        _steerHere = _hasVelocity && _located
+            ? FarmPath.Lead(_here, _velocity.X, _velocity.Y, run.NowMs - frame.CapturedMs, 30)
+            : _here;
         run.Update(run.Live with { GoalIndex = GoalOffset + Math.Min(Index, Count),
             Target = _index < _points.Length ? _points[_index].Position : null });
         return _mode switch
@@ -181,9 +226,43 @@ public sealed partial class FarmEngine : IDisposable
     {
         if (!_located || scene.Page != "ap.world" || _position.InMap || _position.InTransit(now)) return FarmStep.Running;
         if (_here.DistanceTo(_points[0].Position) > _points[0].ToleranceM) return Failed(run, "nav.originFar");
+        if (_probe > 0) return Probe(run);
+        // The sensitivity is a guess until it is measured, and a guess that is too small turns too little to be
+        // measured on the way: the first stretch of the line is flown in a curve. It is measured here, on the
+        // spot, once: a turn that never takes effect must not loop here.
+        if (!_probed && _calibration.Estimate.Learned is null && _yaw is { } yaw)
+        {
+            _probed = true;
+            (_probe, _probeYaw) = (1, yaw);
+            run.Send(new(InputKind.Turn, Value: ProbePixels));
+            _script.Wait(320);
+            run.Status("farmShiny.turnProbe");
+            return FarmStep.Running;
+        }
         // The line opens on the first party slot.
-        _script.Add(Tap(_party[0], 45), 150);
+        _script.Add(Slot(0), 150);
         StartMount(run, now, Next.Line);
+        return FarmStep.Running;
+    }
+
+    /// <summary>A turn away and back. Each half is one measurement; two that agree are a saved calibration.</summary>
+    private FarmStep Probe(RunContext run)
+    {
+        if (_script.Tick(run.NowMs, run)) return FarmStep.Running;
+        if (_yaw is { } yaw)
+        {
+            _calibration.Observe(_probe == 1 ? ProbePixels : -ProbePixels, Geometry.Turn(_probeYaw, yaw));
+            if (_probe == 1)
+            {
+                (_probe, _probeYaw) = (2, yaw);
+                run.Send(new(InputKind.Turn, Value: -ProbePixels));
+                _script.Wait(320);
+                return FarmStep.Running;
+            }
+            if (Math.Abs(_calibration.PixelsPerDegree - _loggedPpd) >= 0.5)
+                run.Log.Add("farmShiny.yawCalibrated", (_loggedPpd = _calibration.PixelsPerDegree).ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        _probe = 0;
         return FarmStep.Running;
     }
 
@@ -232,18 +311,22 @@ public sealed partial class FarmEngine : IDisposable
         else if (_flying) _notFlyingStreak = 0;
         bool uncleared = point.Combat && !_cleared.Contains(_index);
         var target = point.Position;
-        double distance = _here.DistanceTo(target);
+        // Steering and arrival act on where the craft is now; progress truth stays measured.
+        double distance = _steerHere.DistanceTo(target);
 
         // A fight on the way: the combo counter shows one, or a nameplate stands close to a combat point.
         if (now >= _combatCooldownUntil)
         {
-            int zone = FarmPath.NearestCombatZone(_points, _index, _here, _settings.EarlyEngageRadiusM);
+            int zone = FarmPath.NearestCombatZone(_points, _index, _steerHere, _settings.EarlyEngageRadiusM);
             _aggroStreak = _bar is not null ? _aggroStreak + 1 : 0;
             bool aggro = _combo, early = false;
             var engage = _bar;
-            // Nameplates are the costliest check: they are only read on the ground, near a combat point.
+            // Nameplates are the costliest check. On the ground they are read near a combat point; in the
+            // flight of a fighting module they are read anywhere along the line — the corridor is cleared
+            // on the way, not only at the stops, which is how these lines were flown where they came from.
             // The first plate is the one nearest to the screen centre, so it alone tells whether any lies in the band.
-            if (!aggro && !_airborne && zone >= 0 && Plates() is [{ } mob, ..] && mob.CenterX is >= 300 and <= 1620)
+            if (!aggro && (zone >= 0 && !_airborne || _airborne && _settings.CombatClear) &&
+                Plates() is [{ } mob, ..] && mob.CenterX is >= 300 and <= 1620)
             {
                 _earlyStreak++;
                 if ((mob.Scale >= 0.72 && mob.Score >= 0.7) || _earlyStreak >= 2)
@@ -265,7 +348,7 @@ public sealed partial class FarmEngine : IDisposable
 
         double arrival = FarmPath.ArrivalRadius(point, _airborne, _landed, _settings);
         bool transit = !point.Combat && _index + 1 < _points.Length;
-        bool reached = transit ? FarmPath.ShouldAdvanceTransit(_here, point, _points[_index + 1], _airborne) : distance <= arrival;
+        bool reached = transit ? FarmPath.ShouldAdvanceTransit(_steerHere, point, _points[_index + 1], _airborne) : distance <= arrival;
         if (reached)
         {
             if (!uncleared)
@@ -330,7 +413,7 @@ public sealed partial class FarmEngine : IDisposable
         _appliedDx = 0;
         if (fused is { } smooth)
         {
-            var command = _steering.Compute(_here, target, _smoother.Update(smooth), dt, _calibration.PixelsPerDegree);
+            var command = _steering.Compute(_steerHere, target, _smoother.Update(smooth), dt, _calibration.PixelsPerDegree);
             yawError = command.YawErrorDeg;
             if (command.MouseDx != 0)
             {
@@ -350,16 +433,16 @@ public sealed partial class FarmEngine : IDisposable
         // Far from the flight target the party slot alternates to trigger the mount radar.
         if (_airborne && !_keys.Climb && now - _scanSwitchAt >= (long)(_settings.FlightScanSwitchIntervalS * 1000))
         {
-            double toTarget = Math.Max(distance, _here.DistanceTo(_points[FarmPath.ChainEnd(_points, _index)].Position));
+            double toTarget = Math.Max(distance, _steerHere.DistanceTo(_points[FarmPath.ChainEnd(_points, _index)].Position));
             switch (FarmPath.FlightScanSlot(_slotTwo, toTarget, _settings.FlightScanStopDistanceM))
             {
                 case 1:
-                    run.Send(Tap(_party[0], 45));
+                    run.Send(Slot(0));
                     _slotTwo = false;
                     _scanSwitchAt = now;
                     break;
                 case 2:
-                    run.Send(Tap(_party[Math.Min(1, _party.Length - 1)], 45));
+                    run.Send(Slot(1));
                     _slotTwo = true;
                     _scanSwitchAt = now;
                     break;
@@ -558,15 +641,17 @@ public sealed partial class FarmEngine : IDisposable
         return FarmStep.Shiny;
     }
 
-    private FarmStep Failed(RunContext run, string key)
+    private FarmStep Failed(RunContext run, string key, string detail = "")
     {
         run.Release();
         _script.Clear();
         _keys.Forget();
-        run.Fail(key);
+        run.Fail(key, detail);
         return FarmStep.Failed;
     }
 
+    /// <summary>A tap on a party slot. Its keys are key names of their own, not entries of the binding table.</summary>
+    private InputAction Slot(int index) => new(InputKind.Tap, _party[Math.Min(index, _party.Length - 1)], 45);
     private InputAction Tap(string key, int holdMs) => new(InputKind.Tap, _bindings.Bindings[key], holdMs);
     private InputAction Hold(string key, int holdMs) => new(InputKind.Hold, _bindings.Bindings[key], holdMs);
     private InputAction Drop(string key) => new(InputKind.Release, _bindings.Bindings[key]);

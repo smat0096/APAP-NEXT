@@ -17,6 +17,7 @@ public sealed partial class FarmEngine
     private Target? _idleReference;
     private bool _startedInCombo, _everSawCombo, _confirmed;
     private int _round, _clearedRounds, _failedEngages, _hpFrames, _scanStep, _lockedStreak, _confirmTries;
+    private int _shifts;
     private int _absentTicks, _leashStreak;
     private bool _unlockedOnce, _hasScanYaw;
     private double _turned, _scanYaw, _engagedX;
@@ -31,11 +32,12 @@ public sealed partial class FarmEngine
         _keys.Stop(run);
         (_mode, _origin, _pending, _onTheWay) = (Mode.Fight, origin, target, onTheWay);
         (_round, _clearedRounds, _failedEngages) = (0, 0, 0);
+        _shifts = 0;
         (_spotStartedAt, _fight) = (now, Stage.Round);
         // A combat point begins on the first party slot.
         if (!onTheWay)
         {
-            run.Send(Tap(_party[0], 45));
+            run.Send(Slot(0));
             _script.Wait(130);
         }
         run.Status("farmShiny.fight");
@@ -141,8 +143,26 @@ public sealed partial class FarmEngine
         return FarmStep.Running;
     }
 
-    /// <summary>Nothing is left to fight here: whatever was cleared so far is the result.</summary>
-    private FarmStep ScanEnded(RunContext run, long now) => SpotDone(run, now);
+    /// <summary>
+    /// A full turn showed nothing. Before the spot is given up, the party steps aside and looks once more:
+    /// a trunk or a rock between the camera and the mobs hides a spot that is not empty. Two steps aside
+    /// at most, each towards a different side, and each far enough to clear what stood in the way.
+    /// </summary>
+    private const int ShiftSteps = 2, ShiftMs = 420;
+    private static readonly string[] ShiftKeys = ["backward", "right"];
+
+    private FarmStep ScanEnded(RunContext run, long now)
+    {
+        if (_shifts >= ShiftSteps || _onTheWay || now - _spotStartedAt >= (long)(_settings.SpotTotalTimeoutS * 1000))
+            return SpotDone(run, now);
+        // The first step back, the second sideways: whatever blocked the view is left behind.
+        run.Send(Hold(ShiftKeys[_shifts], ShiftMs));
+        _script.Wait(ShiftMs + 120);
+        _shifts++;
+        (_scanStep, _turned, _hasScanYaw, _unlockedOnce, _lockedStreak) = (0, 0, false, false, 0);
+        run.Status("farmShiny.shiftScan");
+        return FarmStep.Running;
+    }
 
     private FarmStep EngageOrLoop(RunContext run, long now, Target? target, bool inCombo)
     {
@@ -339,6 +359,8 @@ public sealed partial class FarmEngine
         _cleared.Add(_index);
         _combatCooldownUntil = now + 500;
         ResetSteering();
+        // The next point is flown to: on the ground, the travel mounts again by itself.
+        _mode = Mode.Travel;
         return Advance(run, now);
     }
 

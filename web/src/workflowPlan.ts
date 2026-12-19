@@ -29,7 +29,7 @@ export const farmShinyRoutesKey = 'farmShiny.routes.v1'
 export const farmShinyLoopKey = 'farmShiny.loop.v1'
 export const defaultFarmLoop: FarmLoop = { rounds: 1, multi: false, cooldownMin: 10 }
 export const farmLoopLimits = {
-  rounds: { min: 1, max: 999 },
+  rounds: { min: 0, max: 999 },
   cooldownMin: { min: 0.5, max: 1440 },
 }
 
@@ -199,6 +199,9 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         // workflow's loop is used: then it runs one round here and the workflow repeats it.
         const batch = farmJobs(farmShiny?.lines ?? [], farmShiny?.loop ?? defaultFarmLoop, r.map, r.loopSource ?? 'task')
         if (!batch.length) throw new Error('wf.noFarmShinyLines')
+        // An unbounded inner loop never finishes a step. The workflow's own repeats carry the looping.
+        if ((r.loopSource ?? 'task') === 'task' && (farmShiny?.loop ?? defaultFarmLoop).rounds === 0)
+          throw new Error('wf.farmShinyUnbounded')
         jobs.push(...batch)
         break
       }

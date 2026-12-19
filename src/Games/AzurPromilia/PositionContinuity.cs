@@ -23,6 +23,8 @@ public sealed class PositionContinuity
     private bool _recovering;
 
     public WorldPoint? Position { get; private set; }
+    /// <summary>How far from the landing prior a fix may fall. A line whose start lies far from its pin sets it.</summary>
+    public double LandingToleranceM { get; set; } = 24;
     public bool Landing => _landing.HasValue;
     public bool Wide => _misses >= 2;
     // GroundTravel holds its current input through brief flicker. Sustained loss releases it.
@@ -68,7 +70,7 @@ public sealed class PositionContinuity
         if (scene is not { Page: "ap.world", Overlay: null } || scene.InCombat && !duringBattle ||
             fix is not { Ambiguous: false, Score: >= .40 and <= 1.001, Position: { } point } ||
             !double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
-            (_landing is { } expected && (!double.IsFinite(heading) || expected.DistanceTo(point) > 24)) ||
+            (_landing is { } expected && (!double.IsFinite(heading) || expected.DistanceTo(point) > LandingToleranceM)) ||
             (Position is { } last && last.DistanceTo(point) > 8 + dt * metersPerSecond * 2.2))
         {
             _first = null;

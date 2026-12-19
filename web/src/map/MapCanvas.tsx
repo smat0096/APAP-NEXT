@@ -21,6 +21,7 @@ import { EditHint, EditTools } from './EditorPanel'
 import type { Editor } from './useEditor'
 import type { Preview } from './usePlan'
 import { DiscoveryFilters, PatrolDrawing } from './PatrolDrawing'
+import { FarmShinyDrawing } from './FarmShinyDrawing'
 import { ExploreControls, ExploreStatus } from './ExploreControls'
 import './canvas.css'
 
@@ -276,6 +277,7 @@ export function MapCanvas({ atlas, visible, reviewing, hovered, ed, route, previ
       <div className="map-top-right">
         {!ed && taskActive && liveVisible && <MeasuredMark mark={setPosition}/>}
         {map && taskActive && liveVisible && <CooldownRings map={map} layers={layers} />}
+        {map && atlas && !ed && page === 'farm_shiny' && <FarmShinyDrawing map={map} atlas={atlas} layers={layers} />}
         {!ed && <IconButton className="float" icon={MapPinPlus} label={t('map.mark')} disabled={!map}
           active={marking} onClick={() => { setFollow(false); mark(!marking); setMenu(undefined) }} />}
         <button className="float layer-toggle" aria-expanded={menu === 'layers'}

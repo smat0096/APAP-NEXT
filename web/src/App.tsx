@@ -116,6 +116,7 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       <h1>AzurPromilia-AutoPilot <small>NEXT {home && 'v' + home.version}</small></h1>
       <p>{t('home.sub')}</p>
     </div> : <h1>{t('nav.' + (page === 'map' ? 'patrol' : page === 'history' ? historyTab === 'discoveries' ? 'discover' : 'runs' : page))}</h1>}
+    {page === 'farm_shiny' && <p className="page-sub">{t('nav.farm_shiny.sub')}</p>}
     <div className="topbar-spacer" />
     {page === 'home' && <PaletteChoice />}
     {page === 'home' ? <MapPicker /> : <button className="device-link" onClick={() => configure('device')} title={t('settings.device')}>

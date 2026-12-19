@@ -126,7 +126,9 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             target == "ap.map" || hits.ContainsKey("atlasTitle") || hits.ContainsKey("mapSwitch") ||
             hits.ContainsKey("mapTools")))
         {
-            if (!hits.ContainsKey("teleport") && (!scannedTeleportArea || (ocrEngine == "hybrid" && !hits.ContainsKey("mapSwitch"))))
+            // The wider read of the fast path does not always make out the button on an open panel.
+            // It is read where it is whenever it is still missing.
+            if (!hits.ContainsKey("teleport"))
                 await RecognizeText("teleportButton", token).ConfigureAwait(false);
             if (hits.ContainsKey("teleport"))
             {

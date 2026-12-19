@@ -227,6 +227,7 @@ public sealed class GameLibrary
         foreach (var (pack, directory) in Workshop.Active("route").Concat(Workshop.Active("playlist")))
             LoadRoutes(Path.Combine(directory, "routes"), RouteSource.Workshop, "workshop-" + pack.Manifest.Id);
         LoadRoutes(_routes, RouteSource.Local, "");
+        LeaveOutCoveredCopies();
         foreach (var atlas in Atlases().Where(item => item.HasImage))
         {
             string folder = Path.Combine(_home, "maps", atlas.Id);
@@ -266,6 +267,33 @@ public sealed class GameLibrary
     {
         var name = relative.Replace('/', Path.DirectorySeparatorChar);
         return prefix + "-" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name)))[..12];
+    }
+
+    // Two copies of one line are one line. They are one line when what they hold is the same, or when
+    // they were made from one line, which is how a personal copy that was corrected still matches the copy
+    // that ships with the program. A line made by hand has neither going for it and is one line with
+    // another only by name. The personal copy is the one used: it is the copy the user can correct. The
+    // shipped file stays where it is and is listed again as soon as the personal copy is gone.
+    private void LeaveOutCoveredCopies()
+    {
+        var content = new HashSet<string>(StringComparer.Ordinal);
+        var identity = new HashSet<string>(StringComparer.Ordinal);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (route, source, _, _) in _library.Values)
+            if (source == RouteSource.Local)
+            {
+                content.Add(route.ContentKey());
+                identity.Add(route.Identity);
+                names.Add(route.Name);
+            }
+        if (names.Count == 0) return;
+        foreach (var (route, source, _, _) in _library.Values.ToArray())
+            if (source == RouteSource.Builtin && (content.Contains(route.ContentKey()) || identity.Contains(route.Identity) ||
+                    names.Contains(route.Name)))
+            {
+                _library.Remove(route.Id);
+                _log.Add("route.covered", route.Name);
+            }
     }
 
     private void LoadRoutes(string folder, RouteSource source, string prefix)

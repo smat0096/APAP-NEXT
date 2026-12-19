@@ -3,7 +3,13 @@ using Apap.Core;
 namespace Apap.Games.AzurPromilia.Farm;
 
 /// <summary>Control parameters of a farm line.</summary>
+/// <summary>
+/// The flight engine's own numbers. CombatClear says a fighting module clears what stands along the
+/// way, not only what sits at a point. Not a user option: the engine exists for fighting lines, and
+/// patrol never comes through here.
+/// </summary>
 public sealed record FarmSettings(
+    bool CombatClear = true,
     double SteeringKp = 0.65, double SteeringKd = 0.12, double MaxTurnDegPerTick = 36, double SteeringDeadbandDeg = 3,
     double ForwardGateDeg = 58, bool AlwaysSprint = true,
     double MaxLeashM = 28, double SingleTargetTimeoutS = 24, double SpotTotalTimeoutS = 52, int MaxTargetsPerSpot = 5,
@@ -185,6 +191,24 @@ public static class FarmPath
         airborne ? Math.Max(point.ToleranceM, 6.5) : landed ? Math.Min(point.ToleranceM, 4.5) : point.ToleranceM;
 
     /// <summary>clamp(16 + d / 6.5, 25, 65), never below the point's own limit.</summary>
+    /// <summary>
+    /// Where the craft is now, given where a slightly older picture saw it and how it has been moving.
+    /// The decision loop acts on a captured frame, so its position trails the craft by the capture and
+    /// processing delay; acting on the trailed position curves the flight and overshoots the points.
+    /// The game also sustains forward motion on its own once the key has been held, which widens the
+    /// gap between what was commanded and where the craft is. Leading the position by the measured
+    /// velocity closes both. Never leads further than <paramref name="maxSpeed"/> allows.
+    /// </summary>
+    public static WorldPoint Lead(WorldPoint measured, double velocityX, double velocityY, double ageMs, double maxSpeed)
+    {
+        if (!double.IsFinite(ageMs) || ageMs <= 0) return measured;
+        double speed = double.Hypot(velocityX, velocityY);
+        if (!double.IsFinite(speed) || speed <= 0.5) return measured;
+        double seconds = Math.Min(ageMs, 600) / 1000.0;
+        double scale = Math.Min(speed, maxSpeed) / speed * seconds;
+        return new(measured.X + velocityX * scale, measured.Y + velocityY * scale);
+    }
+
     public static double EffectiveTimeout(double baseS, double distanceM) =>
         Math.Max(baseS, Math.Clamp(16 + Math.Max(0, distanceM) / 6.5, 25, 65));
 
