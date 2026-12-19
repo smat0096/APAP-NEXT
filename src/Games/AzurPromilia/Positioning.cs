@@ -14,10 +14,7 @@ public sealed class Positioning(GameSession game)
     private bool _confirmingTeleport;
     private bool _requestedDetail;
     private bool _triedOtherLayer;
-    private bool _checkedOrigin, _recheckOrigin;
-    private long _originCheckedAt;
-    // How often a task that waits at its anchor looks again for a player who was brought there by hand.
-    private const int OriginRecheckMs = 2000;
+    private bool _checkedOrigin;
     private bool _openedRegions;
     private bool _pickedRegion;
     private int _selectorAttempts;
@@ -57,15 +54,15 @@ public sealed class Positioning(GameSession game)
     public string AnchorAttempts =>
         $"pans={_pans} zooms={_zoomAttempts} markers={_teleportTries} buttons={_teleportClickTries} misses={_registrationMisses}";
 
-    /// <param name="recheckOrigin">A task that waits at the anchor looks for a player already there again, so a teleport
-    /// done by hand is recognized instead of the map being opened for the same teleport.</param>
+    /// <param name="requireTeleport">The line is entered through its teleport every time. A player who happens to stand
+    /// near the start is still teleported: the start of a line is where its teleport puts the player, and the
+    /// previous line may have ended right there.</param>
     public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null, bool requireTeleport = false,
-        bool recheckOrigin = false, double landingToleranceM = 24)
+        double landingToleranceM = 24)
     {
         _needMap = true;
         _closing = _waitingForLanding = _confirmingTeleport = _requestedDetail = _triedOtherLayer = false;
         _checkedOrigin = requireTeleport;
-        (_recheckOrigin, _originCheckedAt) = (recheckOrigin, 0);
         _openedRegions = _pickedRegion = false;
         _selectorAttempts = _stalledPans = _zoomAttempts = _teleportClickTries = 0;
         _teleportClickedAt = _detailSeenAt = 0;
@@ -91,10 +88,9 @@ public sealed class Positioning(GameSession game)
         }
         MiniFix? initial = null;
         // Starting at the selected node is common after a manual teleport or resuming a probe.
-        if (_needMap && _anchor is { } origin && scene is { Page: "ap.world", Overlay: null } &&
-            (!_checkedOrigin || _recheckOrigin && run.NowMs - _originCheckedAt >= OriginRecheckMs))
+        if (!_checkedOrigin && _needMap && _anchor is { } origin && scene is { Page: "ap.world", Overlay: null })
         {
-            (_checkedOrigin, _originCheckedAt) = (true, run.NowMs);
+            _checkedOrigin = true;
             var local = game.Locator.LocateMini(frame, scene, null, true, token);
             if (local is { Ambiguous: false, Score: >= .60, Position: { } current } &&
                 current.DistanceTo(_landing ?? origin) < 8 && game.IsCurrent(frame))

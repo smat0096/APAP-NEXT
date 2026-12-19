@@ -138,9 +138,10 @@ public sealed partial class FarmEngine : IDisposable
         _points = [.. points];
         _lastHeight = _points[1].HeightM;
         _position = new Positioning(game);
-        // The line waits at its start until a position is measured. A player brought there by hand is looked for again.
-        // The line's start is where the teleport lands, which a boss node puts 41 to 69 m from its pin.
-        _position.Reset(start, departure: departure, recheckOrigin: true, landingToleranceM: _points[0].ToleranceM);
+        // Every line opens with its teleport, wherever the player stands: the teleport is what puts the line at
+        // its start, and the previous line often ends right beside it. The start is where the teleport lands,
+        // which a boss node puts 41 to 69 m from its pin.
+        _position.Reset(start, departure: departure, requireTeleport: true, landingToleranceM: _points[0].ToleranceM);
     }
 
     /// <summary>Points already dealt with. The first point is the start, so the count begins with the first flight.</summary>
